@@ -3603,10 +3603,10 @@ var GraphAnalyzer = class {
     const maxBetweenness = Math.max(0, ...Object.values(betweennessScores)) || 1;
     const maxFileDepth = Math.max(1, ...this.notes.map((note) => note.depth));
     const w = this.weights;
-    const computed = [];
+    const scored = [];
     for (const note of this.notes) {
       if (note.hasExplicitOrder) continue;
-      const hFac = (hierarchyDepths[note.path] || 0) / maxHierarchyDepth;
+      const hFac = note.path in hierarchyDepths ? 1 - hierarchyDepths[note.path] / maxHierarchyDepth : 0;
       const iFac = (inDegree[note.path] || 0) / maxInDegree;
       const pFac = (pageRank[note.path] || 0) / maxPageRank;
       const bFac = (betweennessScores[note.path] || 0) / maxBetweenness;
@@ -3614,8 +3614,10 @@ var GraphAnalyzer = class {
       const tFac = (totalDegree[note.path] || 0) / maxTotalDegree;
       const fFac = note.depth / maxFileDepth;
       const score = w.hierarchy * hFac + w.in_degree * iFac + w.pagerank * pFac + w.betweenness * bFac + w.out_degree * oFac + w.total_degree * tFac + w.file_depth * fFac;
-      computed.push({ note, order: Math.max(1, Math.floor(score)) });
+      scored.push({ note, score });
     }
+    const maxScore = Math.max(0, ...scored.map((s) => s.score));
+    const computed = scored.map((s) => ({ note: s.note, order: 1 + Math.floor(maxScore - s.score) }));
     computed.sort((a, b) => a.order - b.order || (a.note.path < b.note.path ? -1 : a.note.path > b.note.path ? 1 : 0));
     let previous = 0;
     for (const { note, order } of computed) {
@@ -3759,7 +3761,7 @@ var LoreBookConverterSettingTab = class extends import_obsidian3.PluginSettingTa
       this.plugin.settings.defaultEntry.groupWeight = value;
       await this.plugin.saveData(this.plugin.settings);
     }));
-    new import_obsidian3.Setting(containerEl).setName("Priority Weights").setDesc("Each note gets an order from the weighted sum of these factors. Only the size of the weights relative to each other matters. In SillyTavern, entries with a larger order are inserted closer to the end of the context.").setHeading().addButton((button) => button.setButtonText("Reset weights").onClick(async () => {
+    new import_obsidian3.Setting(containerEl).setName("Priority Weights").setDesc("Each note gets an importance score from the weighted sum of these factors. Only the size of the weights relative to each other matters. The most important note gets the smallest order, which SillyTavern inserts first in the context.").setHeading().addButton((button) => button.setButtonText("Reset weights").onClick(async () => {
       this.plugin.settings.weights = { ...DEFAULT_SETTINGS.weights };
       await this.plugin.saveData(this.plugin.settings);
       this.display();
@@ -3775,7 +3777,7 @@ var LoreBookConverterSettingTab = class extends import_obsidian3.PluginSettingTa
     createWeightSetting(
       "hierarchy",
       "Hierarchy",
-      "Link distance from the root note (farther from the root = larger order)"
+      "Link distance from the root note (closer to the root = more important)"
     );
     createWeightSetting(
       "in_degree",
@@ -3805,7 +3807,7 @@ var LoreBookConverterSettingTab = class extends import_obsidian3.PluginSettingTa
     createWeightSetting(
       "file_depth",
       "File Depth",
-      "Position in folder hierarchy (deeper folders = larger order)"
+      "Position in folder hierarchy (deeper folders = more important)"
     );
   }
 };

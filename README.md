@@ -8,7 +8,7 @@ I built this tool mostly because I was disappointed with what the current offers
 The system is pretty simple at it's core. It takes .md files that follow some formatting rules, and converts them into a .json that can be used as World Info for SillyTavern. 
 
 However, in addition to the .md to .json conversion, the system is capable of calculating the Priority or Order of a particular entry based on a variety of metrics that users can tweak the weighting of based on there preferences. This system creates a graph from the given .md files using embedded wikilinks within to determine the edges of the graph. From there, we can calculate a wide variety of metrics. Currently, there are 7 different metrics you can adjust the weighting for, they are as follows:
-- Hierarchy: How far a file is from a designated "root" document, counted in links. Documents farther from the root score higher, and the root itself scores lowest.
+- Hierarchy: How close a file is to a designated "root" document, counted in links, with closer documents scoring higher.
 - In Degree: How many links point towards a document, so documents that are frequently referenced are scored higher.
 - Page Rank: A measurement of the overall importance of a file based on it's graph centrality, with the documents score increasing based on it's importance.
 - Betweenness: How important this document is as a connector or bridge between different parts of the graph.
@@ -16,7 +16,7 @@ However, in addition to the .md to .json conversion, the system is capable of ca
 - Total Degree: The total number of incoming and outgoing links a document has.
 - File Depth: How deep within the file or folder hierarchy a document is, with deeper files scoring higher values. Meant to increase the score of more specific documents
 
-The weighted sum becomes the entry's Order. In SillyTavern, entries with a larger Order are inserted closer to the end of the context, where they have more effect on the output.
+The weighted sum is the entry's importance. The most important entry gets the smallest Order, so SillyTavern inserts it first in the context and the least important entries land nearest the end.
 
 ### How do I use it?
 1. Copy `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/lorebook-converter/` in your vault and enable the plugin. See the [installation guide](docs/installation-guide.md).

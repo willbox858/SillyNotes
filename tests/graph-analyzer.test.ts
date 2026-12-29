@@ -46,19 +46,19 @@ describe('GraphAnalyzer', () => {
       note('b.md', ['hub.md'])
     ];
     const result = orders(notes, { ...zero, in_degree: 100 });
-    expect(result['hub.md']).toBe(100);
-    expect(result['a.md']).toBeLessThan(100);
+    expect(result['hub.md']).toBe(1);
+    expect(result['a.md']).toBe(101);
   });
 
-  it('scores hierarchy by link distance from the root', () => {
+  it('puts notes closest to the root first', () => {
     const notes = [note('Root.md', ['a.md']), note('a.md', ['b.md']), note('b.md')];
     const result = orders(notes, { ...zero, hierarchy: 100 }, 'Root.md');
-    expect(result).toEqual({ 'Root.md': 1, 'a.md': 50, 'b.md': 100 });
+    expect(result).toEqual({ 'Root.md': 1, 'a.md': 51, 'b.md': 101 });
   });
 
-  it('scores file depth from the folder depth', () => {
+  it('puts notes in deeper folders first', () => {
     const notes = [note('top.md'), note('a/mid.md'), note('a/b/deep.md')];
     const result = orders(notes, { ...zero, file_depth: 100 });
-    expect(result).toEqual({ 'top.md': 1, 'a/mid.md': 50, 'a/b/deep.md': 100 });
+    expect(result).toEqual({ 'top.md': 101, 'a/mid.md': 51, 'a/b/deep.md': 1 });
   });
 });

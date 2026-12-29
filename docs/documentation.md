@@ -122,7 +122,7 @@ Higher weights give that factor more influence on the final order. Only the size
 ## How It Works
 
 ### Root Document
-The root document is the starting point for the hierarchy metric. The plugin uses the first note (in path order) that has `# Root` on a line of its own. If no note has the marker, it looks in the vault root for Root.md, root.md, index.md, World.md or world.md. If there is no root at all, the hierarchy metric is zero for every note and the result notice says so.
+The root document is the starting point for the hierarchy metric. The plugin uses the first note (in path order) that has `# Root` on a line of its own. If no note has the marker, it looks in the vault root for Root.md, root.md, index.md, World.md or world.md. If there is no root at all, the hierarchy metric is zero for every note (as it is for notes the root does not reach) and the result notice says so.
 
 ### Graph Analysis
 The plugin builds a directed graph where:
@@ -130,16 +130,16 @@ The plugin builds a directed graph where:
 - Each edge represents a link from one document to another, resolved the same way Obsidian resolves it (aliases, headings and folder paths all work)
 
 It then performs various graph analysis operations:
-1. **Hierarchy**: Link distance from the root; farther notes score higher
+1. **Hierarchy**: Link distance from the root; closer notes score higher
 2. **In-Degree**: Count of incoming links
 3. **PageRank**: Google's algorithm for page importance
 4. **Betweenness Centrality**: Frequency of appearing on shortest paths
 5. **File Structure**: Depth in folder hierarchy; deeper notes score higher
 
 ### Priority Calculation
-Each entry's Order is a weighted sum of normalized metrics, with a minimum of 1. Ties are broken by note path, so every calculated Order is unique and the same vault always produces the same file. A note that sets `# Order:` keeps its own value.
+Each entry's importance is a weighted sum of normalized metrics. The most important entry gets Order 1 and less important entries get larger numbers. Ties are broken by note path, so every calculated Order is unique and the same vault always produces the same file. A note that sets `# Order:` keeps its own value.
 
-In SillyTavern, entries with a larger Order are inserted closer to the end of the context, where they have more effect on the output.
+SillyTavern inserts entries with a smaller Order earlier in the context, so important entries come first. Two side effects of that in SillyTavern: text nearer the end of the context usually has more effect on the output, and when the token budget runs out, entries with a larger Order are kept first.
 
 ## Troubleshooting
 

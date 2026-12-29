@@ -110,14 +110,15 @@ export class GraphAnalyzer {
     
     const maxFileDepth = Math.max(1, ...this.notes.map(note => note.depth));
     
-    // Compute priorities. Notes that set "# Order:" themselves keep it.
+    // Score each note's importance. Notes that set "# Order:" themselves keep it.
     const w = this.weights;
-    const computed: {note: Note, order: number}[] = [];
+    const scored: {note: Note, score: number}[] = [];
     
     for (const note of this.notes) {
       if (note.hasExplicitOrder) continue;
       
-      const hFac = (hierarchyDepths[note.path] || 0) / maxHierarchyDepth;
+      // Closeness to the root: 1 for the root itself, 0 for the farthest and unreachable notes
+      const hFac = note.path in hierarchyDepths ? 1 - hierarchyDepths[note.path] / maxHierarchyDepth : 0;
       const iFac = (inDegree[note.path] || 0) / maxInDegree;
       const pFac = (pageRank[note.path] || 0) / maxPageRank;
       const bFac = (betweennessScores[note.path] || 0) / maxBetweenness;
@@ -135,8 +136,13 @@ export class GraphAnalyzer {
         w.file_depth * fFac
       );
       
-      computed.push({ note: note, order: Math.max(1, Math.floor(score)) });
+      scored.push({ note: note, score: score });
     }
+    
+    // SillyTavern inserts entries with a larger order closer to the end of the
+    // context, so the most important note gets the smallest order and comes first.
+    const maxScore = Math.max(0, ...scored.map(s => s.score));
+    const computed = scored.map(s => ({ note: s.note, order: 1 + Math.floor(maxScore - s.score) }));
     
     // Break ties by path so every computed order is unique and repeatable
     computed.sort((a, b) =>

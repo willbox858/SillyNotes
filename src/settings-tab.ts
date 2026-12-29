@@ -176,7 +176,7 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
     // Priority Weights section
     new Setting(containerEl)
       .setName('Priority Weights')
-      .setDesc('Each note gets an order from the weighted sum of these factors. Only the size of the weights relative to each other matters. In SillyTavern, entries with a larger order are inserted closer to the end of the context.')
+      .setDesc('Each note gets an importance score from the weighted sum of these factors. Only the size of the weights relative to each other matters. The most important note gets the smallest order, which SillyTavern inserts first in the context.')
       .setHeading()
       .addButton(button => button
         .setButtonText('Reset weights')
@@ -195,7 +195,7 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
     };
 
     createWeightSetting('hierarchy', 'Hierarchy', 
-      'Link distance from the root note (farther from the root = larger order)');
+      'Link distance from the root note (closer to the root = more important)');
     createWeightSetting('in_degree', 'In-Degree', 
       'Number of links pointing to this document');
     createWeightSetting('pagerank', 'PageRank', 
@@ -207,6 +207,6 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
     createWeightSetting('total_degree', 'Total Degree', 
       'Total number of links, in + out');
     createWeightSetting('file_depth', 'File Depth', 
-      'Position in folder hierarchy (deeper folders = larger order)');
+      'Position in folder hierarchy (deeper folders = more important)');
   }
 }
