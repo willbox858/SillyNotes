@@ -44,11 +44,6 @@ if (prod) {
   await esbuild.build(buildOptions);
   process.exit(0);
 } else {
-  buildOptions.watch = {
-    onRebuild(error, result) {
-      if (error) console.error('watch build failed:', error);
-      else console.log('watch build succeeded:', result);
-    },
-  };
-  await esbuild.build(buildOptions);
+  const context = await esbuild.context(buildOptions);
+  await context.watch();
 }
