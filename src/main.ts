@@ -1,4 +1,4 @@
-import { App, Plugin, Notice, addIcon } from 'obsidian';
+import { Plugin, Notice, addIcon, normalizePath } from 'obsidian';
 import { ConverterSettings, mergeSettings } from './models';
 import { ProgressBar } from './progress-bar';
 import { createTemplate } from './template-creator';
@@ -8,7 +8,8 @@ import { LoreBookExporter } from './lorebook-exporter';
 import { LoreBookConverterSettingTab } from './settings-tab';
 
 export default class LoreBookConverterPlugin extends Plugin {
-  settings: ConverterSettings;
+  settings!: ConverterSettings;
+  private isConverting = false;
 
   async onload() {
     // Load the settings
@@ -40,70 +41,110 @@ export default class LoreBookConverterPlugin extends Plugin {
     this.addCommand({
       id: 'create-lorebook-template',
       name: 'Create Lorebook Entry Template',
-      callback: async () => {
-        try {
-          const template = await createTemplate(this.app, this.settings);
-          
-          // Check if there's an active file
-          const activeFile = this.app.workspace.getActiveFile();
-          
-          if (activeFile) {
-            // If there's an active file, replace its content
-            await this.app.vault.modify(activeFile, template);
-            new Notice(`Template applied to ${activeFile.name}`);
-          } else {
-            // Otherwise create a new file
-            const fileName = `Lorebook_Entry_${Date.now()}.md`;
-            await this.app.vault.create(fileName, template);
-            new Notice(`Created new template: ${fileName}`);
-          }
-        } catch (error) {
-          console.error('Template creation cancelled', error);
-        }
-      }
+      callback: () => this.createTemplateNote()
     });
   }
 
+  // Always writes a new note: an existing note is never overwritten
+  async createTemplateNote() {
+    const template = await createTemplate(this.app, this.settings);
+    if (!template) return;
+    
+    const fileName = template.title.replace(/[\\/:*?"<>|#^[\]]/g, '').trim() || 'Lorebook Entry';
+    const folder = this.sourceFolder();
+    const filePath = normalizePath(`${folder ? folder + '/' : ''}${fileName}.md`);
+    
+    if (this.app.vault.getAbstractFileByPath(filePath)) {
+      new Notice(`${filePath} already exists. Pick a different title.`);
+      return;
+    }
+    
+    try {
+      const file = await this.app.vault.create(filePath, template.content);
+      await this.app.workspace.getLeaf().openFile(file);
+      new Notice(`Created ${filePath}`);
+    } catch (error) {
+      console.error('Template creation failed:', error);
+      new Notice(`Could not create ${filePath}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  // The source folder setting without leading or trailing slashes
+  private sourceFolder(): string {
+    return this.settings.sourceFolder.trim().replace(/^\/+|\/+$/g, '');
+  }
+  
   // This is the main conversion function
   async convertToLorebook() {
+    if (this.isConverting) {
+      new Notice('A lorebook conversion is already running.');
+      return;
+    }
+    
+    const folder = this.sourceFolder();
+    const files = this.app.vault.getMarkdownFiles()
+      .filter(file => !folder || file.path.startsWith(folder + '/'));
+    
+    if (files.length === 0) {
+      new Notice(folder ? `No notes found in "${folder}".` : 'No notes found in this vault.');
+      return;
+    }
+    
+    this.isConverting = true;
+    const progress = new ProgressBar(
+      files.length + 2, // Files + graph building + exporting
+      'Analyzing vault structure...'
+    );
+    
     try {
-      // Initialize processors
+      // Stage 1: Read and parse all files
       const fileProcessor = new FileProcessor(this.app, this.settings.defaultEntry);
+      const { notes, rootPath, skipped, warnings } = await fileProcessor.processFiles(files, progress);
       
-      // Stage 1: Count files and initialize progress
-      const files = this.app.vault.getMarkdownFiles();
-      const progress = new ProgressBar(
-        files.length + 2, // Files + graph building + exporting
-        'Analyzing vault structure...'
-      );
-      
-      // Stage 2: Read and parse all files
-      const { notes, rootPath } = await fileProcessor.processFiles(files, progress);
-      
-      // Stage 3: Build graph
+      // Stage 2: Build graph
       progress.setStatus('Building relationship graph...');
       const graphAnalyzer = new GraphAnalyzer(notes, this.settings.weights, rootPath);
       graphAnalyzer.buildGraph();
       progress.update();
       
-      // Stage 4: Calculate priorities
+      // Stage 3: Calculate priorities
       progress.setStatus('Calculating entry priorities...');
       graphAnalyzer.calculateEntryPriorities();
       
-      // Stage 5: Export JSON
+      // Stage 4: Export JSON
       progress.setStatus('Exporting to JSON...');
-      const outputPath = this.settings.outputPath || 
-                        `${this.app.vault.getName()}.json`;
+      let outputPath = this.settings.outputPath.trim() || `${this.app.vault.getName()}.json`;
+      if (!outputPath.toLowerCase().endsWith('.json')) {
+        outputPath += '.json';
+      }
       
       const exporter = new LoreBookExporter(this.app);
       await exporter.exportLoreBookJson(notes, outputPath, this.settings);
       progress.update();
       
-      // Complete
-      progress.success(`Conversion complete! Processed ${notes.length} entries.`);
+      // Complete: say where the file went and what needs attention
+      progress.success('Conversion complete!');
+      
+      const summary = [`Exported ${notes.length} entries to ${outputPath}`];
+      if (rootPath === null) {
+        summary.push('No root note found, so the hierarchy weight had no effect.');
+      }
+      if (skipped.length > 0) {
+        summary.push(`${skipped.length} notes could not be read.`);
+      }
+      if (warnings.length > 0) {
+        summary.push(`${warnings.length} fields were ignored.`);
+        console.warn('Lorebook Converter ignored these fields:\n' + warnings.join('\n'));
+      }
+      if (skipped.length > 0 || warnings.length > 0) {
+        summary.push('See the developer console for details.');
+      }
+      new Notice(summary.join('\n'), 10000);
     } catch (error) {
       console.error('Conversion failed:', error);
-      new Notice(`Conversion failed: ${error.message}`);
+      progress.error(`Conversion failed: ${error instanceof Error ? error.message : error}`);
+    } finally {
+      this.isConverting = false;
     }
   }
 }

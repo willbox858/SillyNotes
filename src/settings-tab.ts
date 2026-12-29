@@ -1,5 +1,6 @@
-import { App, PluginSettingTab, Setting } from 'obsidian';
+import { App, PluginSettingTab, Setting, TextComponent } from 'obsidian';
 import LoreBookConverterPlugin from './main';
+import { DEFAULT_SETTINGS } from './models';
 
 export class LoreBookConverterSettingTab extends PluginSettingTab {
   plugin: LoreBookConverterPlugin;
@@ -14,11 +15,33 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
     containerEl.empty();
     containerEl.addClass('lorebook-converter-settings');
 
-    containerEl.createEl('h2', { text: 'Lorebook Converter Settings' });
+    // Saves a numeric text field, marking the input while its value is not usable
+    const numberInput = (text: TextComponent, value: number, min: number, save: (value: number) => void) => text
+      .setValue(value.toString())
+      .onChange(async (raw) => {
+        const numValue = Number(raw);
+        const valid = raw.trim() !== '' && !isNaN(numValue) && numValue >= min;
+        text.inputEl.toggleClass('lorebook-invalid-input', !valid);
+        if (valid) {
+          save(numValue);
+          await this.plugin.saveData(this.plugin.settings);
+        }
+      });
+
+    new Setting(containerEl)
+      .setName('Source Folder')
+      .setDesc('Only notes in this folder (and its subfolders) are exported. Leave empty to export the whole vault.')
+      .addText(text => text
+        .setPlaceholder('Whole vault')
+        .setValue(this.plugin.settings.sourceFolder)
+        .onChange(async (value) => {
+          this.plugin.settings.sourceFolder = value;
+          await this.plugin.saveData(this.plugin.settings);
+        }));
 
     new Setting(containerEl)
       .setName('Output Path')
-      .setDesc('Path where the Lorebook JSON file will be saved')
+      .setDesc('Where the Lorebook JSON file is saved, relative to the vault or absolute. An existing file is overwritten.')
       .addText(text => text
         .setPlaceholder(`${this.app.vault.getName()}.json`)
         .setValue(this.plugin.settings.outputPath)
@@ -28,7 +51,7 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
         }));
 
     // Default LoreBook Settings section
-    containerEl.createEl('h3', { text: 'Default LoreBook Settings' });
+    new Setting(containerEl).setName('Default LoreBook Settings').setHeading();
     
     new Setting(containerEl)
       .setName('Order By Title')
@@ -63,128 +86,51 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName('Token Budget')
       .setDesc('Maximum tokens to spend on the lorebook')
-      .addText(text => text
-        .setValue(this.plugin.settings.defaultLoreBook.tokenBudget.toString())
-        .onChange(async (value) => {
-          const numValue = parseInt(value);
-          if (!isNaN(numValue) && numValue > 0) {
-            this.plugin.settings.defaultLoreBook.tokenBudget = numValue;
-            await this.plugin.saveData(this.plugin.settings);
-          }
-        }));
+      .addText(text => numberInput(text, this.plugin.settings.defaultLoreBook.tokenBudget, 1,
+        value => this.plugin.settings.defaultLoreBook.tokenBudget = value));
     
     new Setting(containerEl)
       .setName('Recursion Budget')
       .setDesc('Maximum recursion depth for entries')
-      .addText(text => text
-        .setValue(this.plugin.settings.defaultLoreBook.recursionBudget.toString())
-        .onChange(async (value) => {
-          const numValue = parseInt(value);
-          if (!isNaN(numValue) && numValue > 0) {
-            this.plugin.settings.defaultLoreBook.recursionBudget = numValue;
-            await this.plugin.saveData(this.plugin.settings);
-          }
-        }));
+      .addText(text => numberInput(text, this.plugin.settings.defaultLoreBook.recursionBudget, 1,
+        value => this.plugin.settings.defaultLoreBook.recursionBudget = value));
 
     // Default Entry Settings section
-    containerEl.createEl('h3', { text: 'Default Entry Settings' });
+    new Setting(containerEl).setName('Default Entry Settings').setHeading();
     
-    // Trigger method setting with radio buttons
-    const triggerSetting = new Setting(containerEl)
-      .setName('Default Trigger Method')
-      .setDesc('How entries are triggered by default');
+    const defaultEntry = this.plugin.settings.defaultEntry;
     
-    // Create container for the radio buttons
-    const triggerOptions = document.createDocumentFragment();
-    
-    // Helper for creating radio buttons
-    const createRadio = (container: DocumentFragment, 
-                         label: string, 
-                         value: string, 
-                         checked: boolean) => {
-      const radioItem = container.createEl('div', { cls: 'radio-item' });
-      const radio = radioItem.createEl('input', {
-        type: 'radio',
-        attr: {
-          id: `trigger-${value}`,
-          name: 'trigger-method',
-          value: value
-        }
-      });
-      radio.checked = checked;
-      radioItem.createEl('label', {
-        text: label,
-        attr: { for: `trigger-${value}` }
-      });
-      
-      return radio;
-    };
-    
-    // Create the radio buttons
-    const constantRadio = createRadio(
-      triggerOptions, 
-      'Constant (always included)', 
-      'constant',
-      this.plugin.settings.defaultEntry.constant
-    );
-    
-    const vectorizedRadio = createRadio(
-      triggerOptions, 
-      'Vectorized (AI determines relevance)', 
-      'vectorized',
-      this.plugin.settings.defaultEntry.vectorized
-    );
-    
-    const selectiveRadio = createRadio(
-      triggerOptions, 
-      'Selective (triggered by keywords)', 
-      'selective',
-      this.plugin.settings.defaultEntry.selective
-    );
-    
-    // Add change listeners
-    constantRadio.addEventListener('change', async () => {
-      if (constantRadio.checked) {
-        this.plugin.settings.defaultEntry.constant = true;
-        this.plugin.settings.defaultEntry.vectorized = false;
-        this.plugin.settings.defaultEntry.selective = false;
-        await this.plugin.saveData(this.plugin.settings);
-      }
-    });
-    
-    vectorizedRadio.addEventListener('change', async () => {
-      if (vectorizedRadio.checked) {
-        this.plugin.settings.defaultEntry.constant = false;
-        this.plugin.settings.defaultEntry.vectorized = true;
-        this.plugin.settings.defaultEntry.selective = false;
-        await this.plugin.saveData(this.plugin.settings);
-      }
-    });
-    
-    selectiveRadio.addEventListener('change', async () => {
-      if (selectiveRadio.checked) {
-        this.plugin.settings.defaultEntry.constant = false;
-        this.plugin.settings.defaultEntry.vectorized = false;
-        this.plugin.settings.defaultEntry.selective = true;
-        await this.plugin.saveData(this.plugin.settings);
-      }
-    });
-    
-    // Add radio buttons to the setting
-    triggerSetting.settingEl.appendChild(triggerOptions);
-    
-    // Add selective logic dropdown (only relevant if selective is chosen)
     new Setting(containerEl)
-      .setName('Selective Logic')
-      .setDesc('How to match keywords (AND = all keywords required, OR = any keyword will trigger)')
+      .setName('Default Trigger Method')
+      .setDesc('How entries are triggered when a note does not say')
       .addDropdown(dropdown => dropdown
         .addOptions({
-          '0': 'OR',
-          '1': 'AND'
+          'selective': 'Selective (triggered by keywords)',
+          'constant': 'Constant (always included)',
+          'vectorized': 'Vectorized (matched by similarity)'
         })
-        .setValue(this.plugin.settings.defaultEntry.selectiveLogic.toString())
+        .setValue(defaultEntry.constant ? 'constant' : defaultEntry.vectorized ? 'vectorized' : 'selective')
         .onChange(async (value) => {
-          this.plugin.settings.defaultEntry.selectiveLogic = parseInt(value);
+          defaultEntry.constant = value === 'constant';
+          defaultEntry.vectorized = value === 'vectorized';
+          defaultEntry.selective = value === 'selective';
+          await this.plugin.saveData(this.plugin.settings);
+        }));
+    
+    // Values are SillyTavern's world_info_logic enum
+    new Setting(containerEl)
+      .setName('Selective Logic')
+      .setDesc('How secondary keys (the optional filter) combine with the primary keywords')
+      .addDropdown(dropdown => dropdown
+        .addOptions({
+          '0': 'AND ANY',
+          '3': 'AND ALL',
+          '2': 'NOT ANY',
+          '1': 'NOT ALL'
+        })
+        .setValue(defaultEntry.selectiveLogic.toString())
+        .onChange(async (value) => {
+          defaultEntry.selectiveLogic = parseInt(value);
           await this.plugin.saveData(this.plugin.settings);
         }));
     
@@ -204,7 +150,7 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
     // Depth setting
     new Setting(containerEl)
       .setName('Default Depth')
-      .setDesc('Scanning depth for including entries (1-10)')
+      .setDesc('Insertion depth, used when an entry position is "at depth" (1-10)')
       .addSlider(slider => slider
         .setLimits(1, 10, 1)
         .setValue(this.plugin.settings.defaultEntry.depth)
@@ -228,32 +174,28 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
         }));
 
     // Priority Weights section
-    containerEl.createEl('h3', { text: 'Priority Weights' });
-    containerEl.createEl('p', { 
-      text: 'These weights determine how entries are ordered in the lorebook. Higher weights give more importance to that factor.'
-    });
+    new Setting(containerEl)
+      .setName('Priority Weights')
+      .setDesc('Each note gets an order from the weighted sum of these factors. Only the size of the weights relative to each other matters. In SillyTavern, entries with a larger order are inserted closer to the end of the context.')
+      .setHeading()
+      .addButton(button => button
+        .setButtonText('Reset weights')
+        .onClick(async () => {
+          this.plugin.settings.weights = { ...DEFAULT_SETTINGS.weights };
+          await this.plugin.saveData(this.plugin.settings);
+          this.display();
+        }));
 
-    // The updated createWeightSetting function
     const createWeightSetting = (key: keyof typeof this.plugin.settings.weights, name: string, desc: string) => {
       new Setting(containerEl)
         .setName(name)
         .setDesc(desc)
-        .addText(text => text
-          .setValue(this.plugin.settings.weights[key].toString())
-          .onChange(async (value) => {
-            // Parse the input to a number
-            const numValue = parseInt(value);
-            
-            // Validate the input is a valid number
-            if (!isNaN(numValue)) {
-              this.plugin.settings.weights[key] = numValue;
-              await this.plugin.saveData(this.plugin.settings);
-            }
-          }));
+        .addText(text => numberInput(text, this.plugin.settings.weights[key], 0,
+          value => this.plugin.settings.weights[key] = value));
     };
 
     createWeightSetting('hierarchy', 'Hierarchy', 
-      'Distance from root document (lower depth = higher priority)');
+      'Link distance from the root note (farther from the root = larger order)');
     createWeightSetting('in_degree', 'In-Degree', 
       'Number of links pointing to this document');
     createWeightSetting('pagerank', 'PageRank', 
@@ -265,6 +207,6 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
     createWeightSetting('total_degree', 'Total Degree', 
       'Total number of links, in + out');
     createWeightSetting('file_depth', 'File Depth', 
-      'Position in folder hierarchy');
+      'Position in folder hierarchy (deeper folders = larger order)');
   }
 }

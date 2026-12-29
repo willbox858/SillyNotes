@@ -1,11 +1,15 @@
-import { App, Modal, Setting, Notice, Plugin } from 'obsidian';
-import { ConverterSettings, DEFAULT_SETTINGS } from './models';
+import { App, Modal, Setting, Notice } from 'obsidian';
+import { ConverterSettings } from './models';
+
+export interface EntryTemplate {
+  title: string;
+  content: string;
+}
 
 export class TemplateModal extends Modal {
   result: string = '';
   title: string = '';
   keywords: string = '';
-  overview: string = '';
   triggerMethod: string = 'selective';
   probability: number = 75;
   depth: number = 4;
@@ -53,15 +57,6 @@ export class TemplateModal extends Modal {
         .setValue(this.keywords)
         .onChange(value => this.keywords = value));
     
-    // Overview field
-    new Setting(contentEl)
-      .setName('Overview')
-      .setDesc('A brief description of this entry (optional)')
-      .addTextArea(text => text
-        .setPlaceholder('Brief description of this entry...')
-        .setValue(this.overview)
-        .onChange(value => this.overview = value));
-    
     // Trigger method dropdown
     new Setting(contentEl)
       .setName('Trigger Method')
@@ -88,7 +83,7 @@ export class TemplateModal extends Modal {
     // Depth slider
     new Setting(contentEl)
       .setName('Depth')
-      .setDesc('Scanning depth for including this entry (1-10)')
+      .setDesc('Insertion depth, used when the entry position is "at depth" (1-10)')
       .addSlider(slider => slider
         .setLimits(1, 10, 1)
         .setValue(this.depth)
@@ -123,29 +118,28 @@ export class TemplateModal extends Modal {
   }
 
   generateTemplate() {
-    // Determine the selective logic text
-    let selectiveLogicText = "OR";
-    if (this.triggerMethod === 'selective' && this.settings.defaultEntry.selectiveLogic === 1) {
-      selectiveLogicText = "AND";
+    const lines = [`# Title: ${this.title}`];
+    
+    // Without keywords the converter falls back to the file name
+    if (this.keywords.trim()) {
+      lines.push(`# Keywords: ${this.keywords}`);
     }
     
-    this.result = `# Title: ${this.title}
-# Keywords: ${this.keywords}
-# Overview: ${this.overview}
-
-# Trigger Method: ${this.triggerMethod}
-# Probability: ${this.probability}
-# Depth: ${this.depth}
-${this.triggerMethod === 'selective' ? `# Selective Logic: ${selectiveLogicText}` : ''}
-
-# Content:
-Enter your content here...
-
-## Additional Notes
-- Add relevant information
-- Include any related concepts
-- Link to related entries using [[Wiki Links]]
-`;
+    lines.push(
+      `# Trigger Method: ${this.triggerMethod}`,
+      `# Probability: ${this.probability}`,
+      `# Depth: ${this.depth}`,
+      '',
+      '# Content:',
+      'Enter your content here...',
+      '',
+      '## Additional Notes',
+      '- Add relevant information',
+      '- Link to related entries using [[Wiki Links]]',
+      ''
+    );
+    
+    this.result = lines.join('\n');
   }
 
   onClose() {
@@ -154,31 +148,16 @@ Enter your content here...
   }
 }
 
-export async function createTemplate(app: App, settings?: ConverterSettings): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // Get plugin settings if not provided
-    let pluginSettings: ConverterSettings;
-    
-    if (!settings) {
-      // Try to get the plugin instance
-      const plugin = (app as any).plugins.plugins['lorebook-converter'];
-      if (plugin && plugin.settings) {
-        pluginSettings = plugin.settings;
-      } else {
-        // Fallback to default settings
-        pluginSettings = DEFAULT_SETTINGS;
-      }
-    } else {
-      pluginSettings = settings;
-    }
-    
-    const modal = new TemplateModal(app, pluginSettings);
+// Resolves to null when the modal is cancelled
+export async function createTemplate(app: App, settings: ConverterSettings): Promise<EntryTemplate | null> {
+  return new Promise((resolve) => {
+    const modal = new TemplateModal(app, settings);
     
     modal.onClose = () => {
       if (modal.isSubmitted && modal.result) {
-        resolve(modal.result);
+        resolve({ title: modal.title, content: modal.result });
       } else {
-        reject('Template creation cancelled');
+        resolve(null);
       }
       const { contentEl } = modal;
       contentEl.empty();

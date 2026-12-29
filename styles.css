@@ -120,3 +120,7 @@
 .lorebook-template-button-cancel:hover {
   background-color: var(--background-modifier-border-hover);
 }
+
+.lorebook-invalid-input {
+  border-color: var(--text-error) !important;
+}

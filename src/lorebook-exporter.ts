@@ -37,6 +37,10 @@ export class LoreBookExporter {
       
       if (!isAbsolutePath) {
         // Path is relative to vault - use Obsidian's API
+        const folder = outputPath.split('/').slice(0, -1).join('/');
+        if (folder && !(await this.app.vault.adapter.exists(folder))) {
+          await this.app.vault.adapter.mkdir(folder);
+        }
         await this.app.vault.adapter.write(
           outputPath,
           JSON.stringify(lorebook, null, 2)

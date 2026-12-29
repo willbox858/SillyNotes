@@ -1,7 +1,7 @@
-import { App, TFile } from 'obsidian';
+import type { App, TFile } from 'obsidian';
 import { ConverterSettings, Note } from './models';
 import { buildNote, parseNote } from './note-parser';
-import { ProgressBar } from './progress-bar';
+import type { ProgressBar } from './progress-bar';
 
 // Used when no note carries the "# Root" marker. Vault root only.
 const ROOT_FILE_CANDIDATES = ['Root.md', 'root.md', 'index.md', 'World.md', 'world.md'];

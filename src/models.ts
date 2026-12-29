@@ -71,6 +71,7 @@ export interface ConverterSettings {
     file_depth: number;
   };
   outputPath: string;
+  sourceFolder: string; // only notes under this folder are exported; '' means the whole vault
   defaultLoreBook: LoreBookSettings;
   defaultEntry: {
     constant: boolean;
@@ -94,6 +95,7 @@ export const DEFAULT_SETTINGS: ConverterSettings = {
     file_depth: 2000
   },
   outputPath: '',
+  sourceFolder: '',
   defaultLoreBook: {
     orderByTitle: false,
     useDroste: true,
