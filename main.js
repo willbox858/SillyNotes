@@ -3081,7 +3081,7 @@ __export(main_exports, {
   default: () => LoreBookConverterPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian5 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 
 // src/models.ts
 var DEFAULT_SETTINGS = {
@@ -3112,6 +3112,15 @@ var DEFAULT_SETTINGS = {
     groupWeight: 100
   }
 };
+function mergeSettings(saved) {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    weights: { ...DEFAULT_SETTINGS.weights, ...saved == null ? void 0 : saved.weights },
+    defaultLoreBook: { ...DEFAULT_SETTINGS.defaultLoreBook, ...saved == null ? void 0 : saved.defaultLoreBook },
+    defaultEntry: { ...DEFAULT_SETTINGS.defaultEntry, ...saved == null ? void 0 : saved.defaultEntry }
+  };
+}
 
 // src/progress-bar.ts
 var import_obsidian = require("obsidian");
@@ -3335,298 +3344,198 @@ async function createTemplate(app, settings) {
   });
 }
 
+// src/note-parser.ts
+var FIELD_LINE = /^# ([A-Za-z0-9_ \t]+):[ \t]*(.*)$/;
+var ROOT_LINE = /^# Root\s*$/;
+var ARRAY_FIELDS = ["key", "keysecondary", "keywords"];
+var BOOLEAN_FIELDS = [
+  "constant",
+  "vectorized",
+  "selective",
+  "addmemo",
+  "useprobability",
+  "disable",
+  "excluderecursion",
+  "preventrecursion",
+  "delayuntilrecursion",
+  "groupoverride",
+  "casesensitive",
+  "matchwholewords",
+  "usegroupscoring"
+];
+var NUMERIC_FIELDS = [
+  "selectivelogic",
+  "order",
+  "position",
+  "probability",
+  "depth",
+  "groupweight",
+  "sticky",
+  "cooldown",
+  "delay",
+  "displayindex",
+  "scandepth",
+  "role"
+];
+var TRIGGER_METHODS = ["constant", "vectorized", "selective"];
+function coerceField(name, label, value, warnings) {
+  if (ARRAY_FIELDS.includes(name)) {
+    return value.split(",").map((v) => v.trim()).filter((v) => v);
+  }
+  if (NUMERIC_FIELDS.includes(name)) {
+    const num = Number(value);
+    if (isNaN(num)) {
+      warnings.push(`"${label}" expects a number, got "${value}"`);
+      return void 0;
+    }
+    return num;
+  }
+  if (BOOLEAN_FIELDS.includes(name)) {
+    if (/^(true|yes|1)$/i.test(value)) return true;
+    if (/^(false|no|0)$/i.test(value)) return false;
+    warnings.push(`"${label}" expects true or false, got "${value}"`);
+    return void 0;
+  }
+  if (name === "triggermethod") {
+    const method = value.toLowerCase();
+    if (!TRIGGER_METHODS.includes(method)) {
+      warnings.push(`"${label}" expects constant, vectorized or selective, got "${value}"`);
+      return void 0;
+    }
+    return method;
+  }
+  return value;
+}
+function parseNote(text) {
+  const fields = {};
+  const warnings = [];
+  const bodyLines = [];
+  let contentLines = null;
+  let inContent = false;
+  let isRoot = false;
+  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+    const field = FIELD_LINE.exec(line);
+    if (field) {
+      const label = field[1].trim();
+      const name = label.toLowerCase().replace(/\s+/g, "");
+      const value = field[2].trim();
+      inContent = name === "content";
+      if (inContent) {
+        contentLines = value ? [value] : [];
+      } else if (value) {
+        const coerced = coerceField(name, label, value, warnings);
+        if (coerced !== void 0) fields[name] = coerced;
+      }
+      continue;
+    }
+    if (ROOT_LINE.test(line)) {
+      isRoot = true;
+      continue;
+    }
+    if (inContent && contentLines) {
+      contentLines.push(line);
+    } else {
+      bodyLines.push(line);
+    }
+  }
+  const content = (contentLines != null ? contentLines : bodyLines).join("\n").trim();
+  return { fields, content, isRoot, warnings };
+}
+function buildEntry(uid, parsed, basename, defaults) {
+  const f = parsed.fields;
+  const pick = (name, fallback) => f[name] !== void 0 ? f[name] : fallback;
+  const keys = (name) => {
+    var _a;
+    return (_a = f[name]) != null ? _a : [];
+  };
+  const trigger = f.vectorized === true ? "vectorized" : f.constant === true ? "constant" : f.selective === true ? "selective" : f.triggermethod !== void 0 ? f.triggermethod : defaults.constant ? "constant" : defaults.vectorized ? "vectorized" : defaults.selective ? "selective" : null;
+  const key = keys("key").length ? keys("key") : keys("keywords");
+  return {
+    uid,
+    key: key.length ? key : [basename],
+    keysecondary: keys("keysecondary"),
+    comment: f.comment || f.title || basename,
+    content: parsed.content,
+    constant: trigger === "constant",
+    vectorized: trigger === "vectorized",
+    selective: trigger === "selective",
+    selectiveLogic: pick("selectivelogic", defaults.selectiveLogic),
+    addMemo: pick("addmemo", true),
+    order: pick("order", 0),
+    position: pick("position", 0),
+    disable: pick("disable", false),
+    excludeRecursion: pick("excluderecursion", false),
+    preventRecursion: pick("preventrecursion", false),
+    delayUntilRecursion: pick("delayuntilrecursion", false),
+    probability: pick("probability", defaults.probability),
+    useProbability: pick("useprobability", true),
+    depth: pick("depth", defaults.depth),
+    // SillyTavern's inclusion group: only one triggered entry per group is
+    // inserted, so it must stay empty unless the note asks for one.
+    group: pick("group", ""),
+    groupOverride: pick("groupoverride", false),
+    groupWeight: pick("groupweight", defaults.groupWeight),
+    scanDepth: pick("scandepth", null),
+    caseSensitive: pick("casesensitive", null),
+    matchWholeWords: pick("matchwholewords", null),
+    useGroupScoring: pick("usegroupscoring", null),
+    automationId: pick("automationid", ""),
+    role: pick("role", null),
+    sticky: pick("sticky", 0),
+    cooldown: pick("cooldown", 0),
+    delay: pick("delay", 0),
+    displayIndex: pick("displayindex", 0)
+  };
+}
+function buildNote(uid, path2, parsed, links, defaults) {
+  const segments = path2.split("/");
+  const basename = segments[segments.length - 1].replace(/\.md$/i, "");
+  return {
+    path: path2,
+    basename,
+    folder: segments.slice(0, -1).join("/"),
+    depth: segments.length - 1,
+    links,
+    hasExplicitOrder: parsed.fields.order !== void 0,
+    entry: buildEntry(uid, parsed, basename, defaults)
+  };
+}
+
 // src/file-processor.ts
-var import_obsidian3 = require("obsidian");
-var path = __toESM(require("path"));
+var ROOT_FILE_CANDIDATES = ["Root.md", "root.md", "index.md", "World.md", "world.md"];
 var FileProcessor = class {
-  constructor(app) {
-    this.filenameToUid = {};
-    this.entries = {};
-    this.nextUid = 0;
-    this.rootUid = null;
+  constructor(app, defaultEntry) {
     this.app = app;
+    this.defaultEntry = defaultEntry;
   }
-  generateUid() {
-    const uid = this.nextUid;
-    this.nextUid += 1;
-    return uid;
-  }
-  extractWikilinks(content) {
-    const pattern = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
-    const links = [];
-    let match;
-    while ((match = pattern.exec(content)) !== null) {
-      let link = match[1].trim();
-      links.push(link);
-      const base = path.basename(link);
-      if (base !== link) {
-        links.push(base);
-      }
-      if (link.includes(" ")) {
-        links.push(link.replace(/ /g, "-"));
-        links.push(link.replace(/ /g, "_"));
-      }
-    }
-    return [...new Set(links)];
-  }
-  isValidLoreBookEntry(content) {
-    const hasIdentifier = /^# ([Tt]itle|[Cc]omment|[Kk]ey|[Kk]eywords):/m.test(content);
-    return hasIdentifier || content.trim().length > 0;
-  }
-  parseDetailedMarkdown(content) {
-    const parsed = {};
-    const getTag = (tag) => {
-      const regex = new RegExp(`^# ${tag}: ?(.+)$`, "mi");
-      const match = content.match(regex);
-      return match ? match[1].trim() : "";
-    };
-    const contentMatch = content.match(/^# [Cc]ontent:(?:[ \t]*\n)?([\s\S]+?)(?=^#|\s*$)/m);
-    if (contentMatch && contentMatch[1]) {
-      parsed.content = contentMatch[1].trim();
-    } else {
-      const hasTags = /^# [A-Za-z0-9_]+:/m.test(content);
-      if (hasTags) {
-        const nonTagLines = content.split("\n").filter((line) => !line.trim().startsWith("# ")).join("\n");
-        parsed.content = nonTagLines.trim();
-      } else {
-        parsed.content = content.trim();
-      }
-    }
-    const arbitraryFieldPattern = /^# ([a-zA-Z0-9_\s]+): ?(.+?)$/gim;
-    let fieldMatch;
-    const arrayFields = ["key", "keysecondary", "keywords"];
-    const booleanFields = [
-      "constant",
-      "vectorized",
-      "selective",
-      "addmemo",
-      "useprobability",
-      "disable",
-      "excluderecursion",
-      "preventrecursion",
-      "delayuntilrecursion",
-      "groupoverride"
-    ];
-    const numericFields = [
-      "selectivelogic",
-      "order",
-      "position",
-      "probability",
-      "depth",
-      "groupweight",
-      "sticky",
-      "cooldown",
-      "delay",
-      "displayindex"
-    ];
-    while ((fieldMatch = arbitraryFieldPattern.exec(content)) !== null) {
-      const rawFieldName = fieldMatch[1].trim();
-      const fieldName = rawFieldName.toLowerCase().replace(/\s+/g, "");
-      let fieldValue = fieldMatch[2].trim();
-      if (fieldName === "content") {
-        continue;
-      }
-      if (arrayFields.includes(fieldName)) {
-        parsed[fieldName] = fieldValue.split(",").map((v) => v.trim()).filter((v) => v);
-        continue;
-      }
-      if (numericFields.includes(fieldName) || !isNaN(Number(fieldValue))) {
-        const numValue = Number(fieldValue);
-        parsed[fieldName] = !isNaN(numValue) ? numValue : fieldValue;
-      } else if (booleanFields.includes(fieldName) || /^(true|false)$/i.test(fieldValue)) {
-        parsed[fieldName] = /^true$/i.test(fieldValue);
-      } else {
-        parsed[fieldName] = fieldValue;
-      }
-    }
-    if (parsed.triggermethod) {
-      parsed.trigger_method = parsed.triggermethod;
-      delete parsed.triggermethod;
-    }
-    if (parsed["trigger method"]) {
-      const triggerMethod = parsed["trigger method"].toLowerCase();
-      delete parsed["trigger method"];
-      parsed.trigger_method = triggerMethod;
-    }
-    if (parsed.vectorized === true) {
-      parsed.trigger_method = "vectorized";
-      parsed.constant = false;
-      parsed.selective = false;
-    } else if (parsed.constant === true) {
-      parsed.trigger_method = "constant";
-      parsed.vectorized = false;
-      parsed.selective = false;
-    } else if (parsed.selective === true) {
-      parsed.trigger_method = "selective";
-      parsed.vectorized = false;
-      parsed.constant = false;
-    } else if (parsed.trigger_method) {
-      parsed.constant = parsed.trigger_method === "constant";
-      parsed.vectorized = parsed.trigger_method === "vectorized";
-      parsed.selective = parsed.trigger_method === "selective";
-    } else {
-      parsed.trigger_method = null;
-    }
-    if (parsed.keywords && (!parsed.key || parsed.key.length === 0)) {
-      parsed.key = parsed.keywords;
-    }
-    if (parsed.title && (!parsed.comment || parsed.comment === "")) {
-      parsed.comment = parsed.title;
-    }
-    return parsed;
-  }
-  async parseMarkdownFile(file) {
-    try {
-      const content = await this.app.vault.read(file);
-      if (!this.isValidLoreBookEntry(content)) {
-        return null;
-      }
-      const parsed = this.parseDetailedMarkdown(content);
-      const uid = this.generateUid();
-      const name = file.basename;
-      const folder = file.parent ? file.parent.path : "";
-      this.filenameToUid[name] = uid;
-      const wikilinks = this.extractWikilinks(content);
-      const plugin = this.app.plugins.plugins["lorebook-converter"];
-      let defaultSettings = null;
-      if (plugin && plugin.settings) {
-        defaultSettings = plugin.settings.defaultEntry;
-      }
-      const entry = {
-        uid,
-        key: parsed.key || [name],
-        // Use parsed key if available, otherwise default to filename
-        keysecondary: parsed.keysecondary || [],
-        comment: parsed.comment || parsed.title || name,
-        // Use parsed comment/title or default to filename
-        content: parsed.content,
-        // Apply trigger method settings properly
-        constant: parsed.constant !== void 0 ? parsed.constant : parsed.trigger_method === "constant" ? true : defaultSettings ? defaultSettings.constant : false,
-        vectorized: parsed.vectorized !== void 0 ? parsed.vectorized : parsed.trigger_method === "vectorized" ? true : defaultSettings ? defaultSettings.vectorized : false,
-        selective: parsed.selective !== void 0 ? parsed.selective : parsed.trigger_method === "selective" ? true : defaultSettings ? defaultSettings.selective : true,
-        selectiveLogic: parsed.selectivelogic !== void 0 ? parsed.selectivelogic : defaultSettings ? defaultSettings.selectiveLogic : 0,
-        addMemo: parsed.addmemo !== void 0 ? parsed.addmemo : true,
-        order: parsed.order !== void 0 ? parsed.order : 0,
-        position: parsed.position !== void 0 ? parsed.position : 0,
-        disable: parsed.disable !== void 0 ? parsed.disable : false,
-        excludeRecursion: parsed.excluderecursion !== void 0 ? parsed.excluderecursion : false,
-        preventRecursion: parsed.preventrecursion !== void 0 ? parsed.preventrecursion : false,
-        delayUntilRecursion: parsed.delayuntilrecursion !== void 0 ? parsed.delayuntilrecursion : false,
-        probability: parsed.probability !== void 0 ? parsed.probability : defaultSettings ? defaultSettings.probability : 100,
-        useProbability: parsed.useprobability !== void 0 ? parsed.useprobability : true,
-        depth: parsed.depth !== void 0 ? parsed.depth : defaultSettings ? defaultSettings.depth : 4,
-        group: parsed.group !== void 0 ? parsed.group : folder,
-        groupOverride: parsed.groupoverride !== void 0 ? parsed.groupoverride : false,
-        groupWeight: parsed.groupweight !== void 0 ? parsed.groupweight : defaultSettings ? defaultSettings.groupWeight : 100,
-        scanDepth: parsed.scandepth !== void 0 ? parsed.scandepth : null,
-        caseSensitive: parsed.casesensitive !== void 0 ? parsed.casesensitive : null,
-        matchWholeWords: parsed.matchwholewords !== void 0 ? parsed.matchwholewords : null,
-        useGroupScoring: parsed.usegroupscoring !== void 0 ? parsed.usegroupscoring : null,
-        automationId: parsed.automationid !== void 0 ? parsed.automationid : "",
-        role: parsed.role !== void 0 ? parsed.role : null,
-        sticky: parsed.sticky !== void 0 ? parsed.sticky : 0,
-        cooldown: parsed.cooldown !== void 0 ? parsed.cooldown : 0,
-        delay: parsed.delay !== void 0 ? parsed.delay : 0,
-        displayIndex: parsed.displayindex !== void 0 ? parsed.displayindex : 0,
-        wikilinks
-      };
-      return entry;
-    } catch (e) {
-      console.error(`Error processing ${file.path}:`, e);
-      return null;
-    }
-  }
-  async findRootFile(progress) {
-    progress.setStatus("Searching for root file...");
-    const files = this.app.vault.getMarkdownFiles();
-    let rootFileFound = false;
-    for (const file of files) {
+  async processFiles(files, progress) {
+    var _a, _b;
+    const result = { notes: [], rootPath: null, skipped: [], warnings: [] };
+    const sorted = [...files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    for (const file of sorted) {
+      progress.setStatus(`Processing file ${result.notes.length + 1}/${sorted.length}: ${file.basename}`);
       try {
-        const content = await this.app.vault.read(file);
-        if (/^# Root\s*$/m.test(content)) {
-          progress.setStatus(`Found root file with '# Root' marker: ${file.path}`);
-          const entry = await this.parseMarkdownFile(file);
-          if (entry) {
-            this.rootUid = entry.uid;
-            const baseName = file.basename;
-            this.filenameToUid[baseName] = entry.uid;
-            this.entries[entry.uid] = entry;
-            rootFileFound = true;
-            break;
+        const text = await this.app.vault.read(file);
+        if (text.trim().length > 0) {
+          const parsed = parseNote(text);
+          const links = Object.keys((_a = this.app.metadataCache.resolvedLinks[file.path]) != null ? _a : {});
+          result.notes.push(buildNote(result.notes.length, file.path, parsed, links, this.defaultEntry));
+          result.warnings.push(...parsed.warnings.map((w) => `${file.path}: ${w}`));
+          if (parsed.isRoot && result.rootPath === null) {
+            result.rootPath = file.path;
           }
         }
       } catch (e) {
-        console.error(`Error checking file ${file.path} for Root marker:`, e);
-      }
-    }
-    if (!rootFileFound) {
-      const rootCandidates = ["Root.md", "root.md", "index.md", "World.md", "world.md"];
-      for (const rootFile of rootCandidates) {
-        const rootFileObj = this.app.vault.getAbstractFileByPath(rootFile);
-        if (rootFileObj instanceof import_obsidian3.TFile) {
-          progress.setStatus(`Found root file by name: ${rootFile}`);
-          try {
-            const entry = await this.parseMarkdownFile(rootFileObj);
-            if (entry) {
-              this.rootUid = entry.uid;
-              const baseName = rootFileObj.basename;
-              this.filenameToUid[baseName] = entry.uid;
-              this.entries[entry.uid] = entry;
-              rootFileFound = true;
-            }
-          } catch (e) {
-            console.error(`Error processing root file ${rootFile}:`, e);
-          }
-          if (this.rootUid !== null) {
-            break;
-          }
-        }
-      }
-    }
-    if (this.rootUid !== null) {
-      console.log(`Using designated root (UID: ${this.rootUid})`);
-    } else {
-      console.log("No designated root file found, will determine root based on graph metrics");
-    }
-  }
-  async processFiles(files, progress) {
-    const total = files.length;
-    let processed = 0;
-    for (const file of files) {
-      if (this.rootUid !== null && this.filenameToUid[file.basename] === this.rootUid) {
-        progress.update();
-        processed++;
-        continue;
-      }
-      progress.setStatus(`Processing file ${processed + 1}/${total}: ${file.basename}`);
-      const entry = await this.parseMarkdownFile(file);
-      if (entry) {
-        const baseName = file.basename;
-        this.filenameToUid[baseName] = entry.uid;
-        if (file.parent && file.parent.path) {
-          const key = `${file.parent.path}/${baseName}`;
-          this.filenameToUid[key] = entry.uid;
-        }
-        this.entries[entry.uid] = entry;
+        console.error(`Error processing ${file.path}:`, e);
+        result.skipped.push(file.path);
       }
       progress.update();
-      processed++;
     }
-  }
-  getRootUid() {
-    return this.rootUid;
-  }
-  getFilenameToUid() {
-    return this.filenameToUid;
-  }
-  getEntries() {
-    return this.entries;
-  }
-  reset() {
-    this.filenameToUid = {};
-    this.entries = {};
-    this.nextUid = 0;
-    this.rootUid = null;
+    if (result.rootPath === null) {
+      const paths = new Set(result.notes.map((note) => note.path));
+      result.rootPath = (_b = ROOT_FILE_CANDIDATES.find((candidate) => paths.has(candidate))) != null ? _b : null;
+    }
+    return result;
   }
 };
 
@@ -3634,49 +3543,43 @@ var FileProcessor = class {
 var import_graphology = __toESM(require_graphology_umd_min());
 var import_pagerank = __toESM(require_pagerank());
 var import_betweenness = __toESM(require_betweenness());
+var PAGERANK_OPTIONS = {
+  alpha: 0.85,
+  tolerance: 1e-6,
+  maxIterations: 100,
+  getEdgeWeight: () => 1
+};
 var GraphAnalyzer = class {
-  constructor(entries, filenameToUid, settings, rootUid) {
+  // Graph nodes are note paths
+  constructor(notes, weights, rootPath) {
     this.graph = new import_graphology.default({ type: "directed" });
-    this.entries = entries;
-    this.filenameToUid = filenameToUid;
-    this.settings = settings;
-    this.rootUid = rootUid;
+    this.notes = notes;
+    this.weights = weights;
+    this.rootPath = rootPath;
   }
   buildGraph() {
     this.graph = new import_graphology.default({ type: "directed" });
-    for (const uid of Object.keys(this.entries).map(Number)) {
-      this.graph.addNode(uid.toString(), {
-        entry: this.entries[uid]
-      });
+    for (const note of this.notes) {
+      this.graph.addNode(note.path);
     }
-    console.log("Building relationship graph based on wikilinks");
-    for (const [uid, entry] of Object.entries(this.entries)) {
-      if (entry.wikilinks) {
-        for (const link of entry.wikilinks) {
-          if (link in this.filenameToUid) {
-            const linkedUid = this.filenameToUid[link];
-            if (linkedUid in this.entries) {
-              try {
-                this.graph.addEdge(uid, linkedUid.toString());
-              } catch (e) {
-              }
-            }
-          }
+    for (const note of this.notes) {
+      for (const link of note.links) {
+        if (link !== note.path && this.graph.hasNode(link)) {
+          this.graph.mergeEdge(note.path, link);
         }
       }
     }
-    console.log(`Created graph with ${this.graph.order} nodes and ${this.graph.size} edges`);
   }
   calculateEntryPriorities() {
-    console.log("Calculating entry priorities with graphology");
+    if (this.notes.length === 0) return;
     const hierarchyDepths = {};
     let maxHierarchyDepth = 0;
-    if (this.rootUid !== null) {
-      const queue = [[this.rootUid.toString(), 0]];
-      const visited = /* @__PURE__ */ new Set([this.rootUid.toString()]);
+    if (this.rootPath !== null && this.graph.hasNode(this.rootPath)) {
+      const queue = [[this.rootPath, 0]];
+      const visited = /* @__PURE__ */ new Set([this.rootPath]);
       while (queue.length > 0) {
         const [node, depth] = queue.shift();
-        hierarchyDepths[parseInt(node)] = depth;
+        hierarchyDepths[node] = depth;
         maxHierarchyDepth = Math.max(maxHierarchyDepth, depth);
         this.graph.outNeighbors(node).forEach((neighbor) => {
           if (!visited.has(neighbor)) {
@@ -3692,81 +3595,46 @@ var GraphAnalyzer = class {
     let maxInDegree = 1;
     let maxOutDegree = 1;
     this.graph.forEachNode((node) => {
-      const nodeId = parseInt(node);
-      inDegree[nodeId] = this.graph.inDegree(node);
-      outDegree[nodeId] = this.graph.outDegree(node);
-      maxInDegree = Math.max(maxInDegree, inDegree[nodeId]);
-      maxOutDegree = Math.max(maxOutDegree, outDegree[nodeId]);
+      inDegree[node] = this.graph.inDegree(node);
+      outDegree[node] = this.graph.outDegree(node);
+      maxInDegree = Math.max(maxInDegree, inDegree[node]);
+      maxOutDegree = Math.max(maxOutDegree, outDegree[node]);
     });
     const totalDegree = {};
     let maxTotalDegree = 1;
     this.graph.forEachNode((node) => {
-      const nodeId = parseInt(node);
-      totalDegree[nodeId] = this.graph.degree(node);
-      maxTotalDegree = Math.max(maxTotalDegree, totalDegree[nodeId]);
+      totalDegree[node] = this.graph.degree(node);
+      maxTotalDegree = Math.max(maxTotalDegree, totalDegree[node]);
     });
-    const prOptions = {
-      alpha: 0.85,
-      tolerance: 1e-6,
-      maxIterations: 100,
-      getEdgeWeight: () => 1
-    };
-    const pageRankResult = (0, import_pagerank.default)(this.graph, prOptions);
-    const pageRankByUID = {};
-    let maxPageRank = 0;
-    for (const [node, rank] of Object.entries(pageRankResult)) {
-      const nodeId = parseInt(node);
-      pageRankByUID[nodeId] = rank;
-      maxPageRank = Math.max(maxPageRank, rank);
+    let pageRank = {};
+    try {
+      pageRank = (0, import_pagerank.default)(this.graph, PAGERANK_OPTIONS);
+    } catch (e) {
+      console.warn("PageRank did not converge, ignoring it for this export:", e);
     }
-    maxPageRank = maxPageRank || 1;
-    const betweennessResult = (0, import_betweenness.default)(this.graph);
-    const betweennessByUID = {};
-    let maxBetweenness = 0;
-    for (const [node, bc] of Object.entries(betweennessResult)) {
-      const nodeId = parseInt(node);
-      betweennessByUID[nodeId] = bc;
-      maxBetweenness = Math.max(maxBetweenness, bc);
-    }
-    maxBetweenness = maxBetweenness || 1;
-    const fileDepths = {};
-    let maxFileDepth = 1;
-    for (const [uid, entry] of Object.entries(this.entries)) {
-      const depth = entry.group ? entry.group.split("/").length - 1 : 0;
-      fileDepths[parseInt(uid)] = depth;
-      maxFileDepth = Math.max(maxFileDepth, depth);
-    }
-    const w = this.settings.weights;
-    for (const uid of Object.keys(this.entries).map(Number)) {
-      const hFac = (hierarchyDepths[uid] || 0) / maxHierarchyDepth;
-      const iFac = (inDegree[uid] || 0) / maxInDegree;
-      const pFac = (pageRankByUID[uid] || 0) / maxPageRank;
-      const bFac = (betweennessByUID[uid] || 0) / maxBetweenness;
-      const oFac = (outDegree[uid] || 0) / maxOutDegree;
-      const tFac = (totalDegree[uid] || 0) / maxTotalDegree;
-      const fFac = (fileDepths[uid] || 0) / maxFileDepth;
+    const maxPageRank = Math.max(0, ...Object.values(pageRank)) || 1;
+    const betweennessScores = (0, import_betweenness.default)(this.graph);
+    const maxBetweenness = Math.max(0, ...Object.values(betweennessScores)) || 1;
+    const maxFileDepth = Math.max(1, ...this.notes.map((note) => note.depth));
+    const w = this.weights;
+    const computed = [];
+    for (const note of this.notes) {
+      if (note.hasExplicitOrder) continue;
+      const hFac = (hierarchyDepths[note.path] || 0) / maxHierarchyDepth;
+      const iFac = (inDegree[note.path] || 0) / maxInDegree;
+      const pFac = (pageRank[note.path] || 0) / maxPageRank;
+      const bFac = (betweennessScores[note.path] || 0) / maxBetweenness;
+      const oFac = (outDegree[note.path] || 0) / maxOutDegree;
+      const tFac = (totalDegree[note.path] || 0) / maxTotalDegree;
+      const fFac = note.depth / maxFileDepth;
       const score = w.hierarchy * hFac + w.in_degree * iFac + w.pagerank * pFac + w.betweenness * bFac + w.out_degree * oFac + w.total_degree * tFac + w.file_depth * fFac;
-      this.entries[uid].order = Math.max(1, Math.floor(score));
+      computed.push({ note, order: Math.max(1, Math.floor(score)) });
     }
-    const valueCounts = {};
-    for (const [node, entry] of Object.entries(this.entries)) {
-      const uid = parseInt(node);
-      const order = entry.order;
-      if (!valueCounts[order]) {
-        valueCounts[order] = [];
-      }
-      valueCounts[order].push(uid);
-    }
-    for (const [val, nodes] of Object.entries(valueCounts)) {
-      if (nodes.length > 1) {
-        for (let i = nodes.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [nodes[i], nodes[j]] = [nodes[j], nodes[i]];
-        }
-        for (let i = 0; i < nodes.length; i++) {
-          this.entries[nodes[i]].order += i + 1;
-        }
-      }
+    computed.sort((a, b) => a.order - b.order || (a.note.path < b.note.path ? -1 : a.note.path > b.note.path ? 1 : 0));
+    let previous = 0;
+    for (const { note, order } of computed) {
+      previous = Math.max(order, previous + 1);
+      note.entry.order = previous;
     }
   }
   getGraph() {
@@ -3776,63 +3644,38 @@ var GraphAnalyzer = class {
 
 // src/lorebook-exporter.ts
 var fs = __toESM(require("fs"));
-var path2 = __toESM(require("path"));
+var path = __toESM(require("path"));
+function buildLoreBook(notes, settings) {
+  const lorebook = {
+    entries: {},
+    settings: { ...settings.defaultLoreBook }
+  };
+  for (const note of notes) {
+    lorebook.entries[note.entry.uid.toString()] = note.entry;
+  }
+  return lorebook;
+}
 var LoreBookExporter = class {
   constructor(app) {
     this.app = app;
   }
-  async exportLoreBookJson(entries, outputPath, settings) {
-    const entriesDict = {};
-    for (const [uid, entry] of Object.entries(entries)) {
-      const { wikilinks, ...entryWithoutWikilinks } = entry;
-      if (!entry.constant && !entry.vectorized && !entry.selective) {
-        entry.constant = settings.defaultEntry.constant;
-        entry.vectorized = settings.defaultEntry.vectorized;
-        entry.selective = settings.defaultEntry.selective;
-      } else {
-        if (entry.constant) {
-          entry.vectorized = false;
-          entry.selective = false;
-        } else if (entry.vectorized) {
-          entry.constant = false;
-          entry.selective = false;
-        } else if (entry.selective) {
-          entry.constant = false;
-          entry.vectorized = false;
-        }
-      }
-      if (entry.selectiveLogic === void 0) entry.selectiveLogic = settings.defaultEntry.selectiveLogic;
-      if (entry.probability === void 0) entry.probability = settings.defaultEntry.probability;
-      if (entry.depth === void 0) entry.depth = settings.defaultEntry.depth;
-      if (entry.groupWeight === void 0) entry.groupWeight = settings.defaultEntry.groupWeight;
-      entriesDict[uid] = entryWithoutWikilinks;
-    }
-    const lorebook = {
-      entries: entriesDict,
-      // Type assertion to satisfy TypeScript
-      settings: {
-        orderByTitle: settings.defaultLoreBook.orderByTitle,
-        useDroste: settings.defaultLoreBook.useDroste,
-        useRecursion: settings.defaultLoreBook.useRecursion,
-        tokenBudget: settings.defaultLoreBook.tokenBudget,
-        recursionBudget: settings.defaultLoreBook.recursionBudget
-      }
-    };
+  async exportLoreBookJson(notes, outputPath, settings) {
+    const lorebook = buildLoreBook(notes, settings);
     try {
-      const isAbsolutePath = path2.isAbsolute(outputPath);
+      const isAbsolutePath = path.isAbsolute(outputPath);
       if (!isAbsolutePath) {
         await this.app.vault.adapter.write(
           outputPath,
           JSON.stringify(lorebook, null, 2)
         );
       } else {
-        const dirPath = path2.dirname(outputPath);
+        const dirPath = path.dirname(outputPath);
         if (!fs.existsSync(dirPath)) {
           fs.mkdirSync(dirPath, { recursive: true });
         }
         fs.writeFileSync(outputPath, JSON.stringify(lorebook, null, 2), "utf8");
       }
-      console.log(`Successfully exported ${Object.keys(entries).length} entries to ${outputPath}`);
+      console.log(`Successfully exported ${notes.length} entries to ${outputPath}`);
     } catch (e) {
       console.error(`Error writing JSON to ${outputPath}:`, e);
       throw e;
@@ -3841,8 +3684,8 @@ var LoreBookExporter = class {
 };
 
 // src/settings-tab.ts
-var import_obsidian4 = require("obsidian");
-var LoreBookConverterSettingTab = class extends import_obsidian4.PluginSettingTab {
+var import_obsidian3 = require("obsidian");
+var LoreBookConverterSettingTab = class extends import_obsidian3.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -3852,31 +3695,31 @@ var LoreBookConverterSettingTab = class extends import_obsidian4.PluginSettingTa
     containerEl.empty();
     containerEl.addClass("lorebook-converter-settings");
     containerEl.createEl("h2", { text: "Lorebook Converter Settings" });
-    new import_obsidian4.Setting(containerEl).setName("Output Path").setDesc("Path where the Lorebook JSON file will be saved").addText((text) => text.setPlaceholder(`${this.app.vault.getName()}.json`).setValue(this.plugin.settings.outputPath).onChange(async (value) => {
+    new import_obsidian3.Setting(containerEl).setName("Output Path").setDesc("Path where the Lorebook JSON file will be saved").addText((text) => text.setPlaceholder(`${this.app.vault.getName()}.json`).setValue(this.plugin.settings.outputPath).onChange(async (value) => {
       this.plugin.settings.outputPath = value;
       await this.plugin.saveData(this.plugin.settings);
     }));
     containerEl.createEl("h3", { text: "Default LoreBook Settings" });
-    new import_obsidian4.Setting(containerEl).setName("Order By Title").setDesc("Entries will be ordered by their titles instead of priority score").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultLoreBook.orderByTitle).onChange(async (value) => {
+    new import_obsidian3.Setting(containerEl).setName("Order By Title").setDesc("Entries will be ordered by their titles instead of priority score").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultLoreBook.orderByTitle).onChange(async (value) => {
       this.plugin.settings.defaultLoreBook.orderByTitle = value;
       await this.plugin.saveData(this.plugin.settings);
     }));
-    new import_obsidian4.Setting(containerEl).setName("Use Droste Effect").setDesc("Allow lorebook entries to trigger other lorebook entries").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultLoreBook.useDroste).onChange(async (value) => {
+    new import_obsidian3.Setting(containerEl).setName("Use Droste Effect").setDesc("Allow lorebook entries to trigger other lorebook entries").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultLoreBook.useDroste).onChange(async (value) => {
       this.plugin.settings.defaultLoreBook.useDroste = value;
       await this.plugin.saveData(this.plugin.settings);
     }));
-    new import_obsidian4.Setting(containerEl).setName("Use Recursion").setDesc("Allow entries to call themselves recursively").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultLoreBook.useRecursion).onChange(async (value) => {
+    new import_obsidian3.Setting(containerEl).setName("Use Recursion").setDesc("Allow entries to call themselves recursively").addToggle((toggle) => toggle.setValue(this.plugin.settings.defaultLoreBook.useRecursion).onChange(async (value) => {
       this.plugin.settings.defaultLoreBook.useRecursion = value;
       await this.plugin.saveData(this.plugin.settings);
     }));
-    new import_obsidian4.Setting(containerEl).setName("Token Budget").setDesc("Maximum tokens to spend on the lorebook").addText((text) => text.setValue(this.plugin.settings.defaultLoreBook.tokenBudget.toString()).onChange(async (value) => {
+    new import_obsidian3.Setting(containerEl).setName("Token Budget").setDesc("Maximum tokens to spend on the lorebook").addText((text) => text.setValue(this.plugin.settings.defaultLoreBook.tokenBudget.toString()).onChange(async (value) => {
       const numValue = parseInt(value);
       if (!isNaN(numValue) && numValue > 0) {
         this.plugin.settings.defaultLoreBook.tokenBudget = numValue;
         await this.plugin.saveData(this.plugin.settings);
       }
     }));
-    new import_obsidian4.Setting(containerEl).setName("Recursion Budget").setDesc("Maximum recursion depth for entries").addText((text) => text.setValue(this.plugin.settings.defaultLoreBook.recursionBudget.toString()).onChange(async (value) => {
+    new import_obsidian3.Setting(containerEl).setName("Recursion Budget").setDesc("Maximum recursion depth for entries").addText((text) => text.setValue(this.plugin.settings.defaultLoreBook.recursionBudget.toString()).onChange(async (value) => {
       const numValue = parseInt(value);
       if (!isNaN(numValue) && numValue > 0) {
         this.plugin.settings.defaultLoreBook.recursionBudget = numValue;
@@ -3884,7 +3727,7 @@ var LoreBookConverterSettingTab = class extends import_obsidian4.PluginSettingTa
       }
     }));
     containerEl.createEl("h3", { text: "Default Entry Settings" });
-    const triggerSetting = new import_obsidian4.Setting(containerEl).setName("Default Trigger Method").setDesc("How entries are triggered by default");
+    const triggerSetting = new import_obsidian3.Setting(containerEl).setName("Default Trigger Method").setDesc("How entries are triggered by default");
     const triggerOptions = document.createDocumentFragment();
     const createRadio = (container, label, value, checked) => {
       const radioItem = container.createEl("div", { cls: "radio-item" });
@@ -3946,22 +3789,22 @@ var LoreBookConverterSettingTab = class extends import_obsidian4.PluginSettingTa
       }
     });
     triggerSetting.settingEl.appendChild(triggerOptions);
-    new import_obsidian4.Setting(containerEl).setName("Selective Logic").setDesc("How to match keywords (AND = all keywords required, OR = any keyword will trigger)").addDropdown((dropdown) => dropdown.addOptions({
+    new import_obsidian3.Setting(containerEl).setName("Selective Logic").setDesc("How to match keywords (AND = all keywords required, OR = any keyword will trigger)").addDropdown((dropdown) => dropdown.addOptions({
       "0": "OR",
       "1": "AND"
     }).setValue(this.plugin.settings.defaultEntry.selectiveLogic.toString()).onChange(async (value) => {
       this.plugin.settings.defaultEntry.selectiveLogic = parseInt(value);
       await this.plugin.saveData(this.plugin.settings);
     }));
-    new import_obsidian4.Setting(containerEl).setName("Default Probability").setDesc("Chance of entry being included (0-100%)").addSlider((slider) => slider.setLimits(0, 100, 1).setValue(this.plugin.settings.defaultEntry.probability).setDynamicTooltip().onChange(async (value) => {
+    new import_obsidian3.Setting(containerEl).setName("Default Probability").setDesc("Chance of entry being included (0-100%)").addSlider((slider) => slider.setLimits(0, 100, 1).setValue(this.plugin.settings.defaultEntry.probability).setDynamicTooltip().onChange(async (value) => {
       this.plugin.settings.defaultEntry.probability = value;
       await this.plugin.saveData(this.plugin.settings);
     }));
-    new import_obsidian4.Setting(containerEl).setName("Default Depth").setDesc("Scanning depth for including entries (1-10)").addSlider((slider) => slider.setLimits(1, 10, 1).setValue(this.plugin.settings.defaultEntry.depth).setDynamicTooltip().onChange(async (value) => {
+    new import_obsidian3.Setting(containerEl).setName("Default Depth").setDesc("Scanning depth for including entries (1-10)").addSlider((slider) => slider.setLimits(1, 10, 1).setValue(this.plugin.settings.defaultEntry.depth).setDynamicTooltip().onChange(async (value) => {
       this.plugin.settings.defaultEntry.depth = value;
       await this.plugin.saveData(this.plugin.settings);
     }));
-    new import_obsidian4.Setting(containerEl).setName("Default Group Weight").setDesc("Weight of entries in their group (0-100)").addSlider((slider) => slider.setLimits(0, 100, 1).setValue(this.plugin.settings.defaultEntry.groupWeight).setDynamicTooltip().onChange(async (value) => {
+    new import_obsidian3.Setting(containerEl).setName("Default Group Weight").setDesc("Weight of entries in their group (0-100)").addSlider((slider) => slider.setLimits(0, 100, 1).setValue(this.plugin.settings.defaultEntry.groupWeight).setDynamicTooltip().onChange(async (value) => {
       this.plugin.settings.defaultEntry.groupWeight = value;
       await this.plugin.saveData(this.plugin.settings);
     }));
@@ -3970,7 +3813,7 @@ var LoreBookConverterSettingTab = class extends import_obsidian4.PluginSettingTa
       text: "These weights determine how entries are ordered in the lorebook. Higher weights give more importance to that factor."
     });
     const createWeightSetting = (key, name, desc) => {
-      new import_obsidian4.Setting(containerEl).setName(name).setDesc(desc).addText((text) => text.setValue(this.plugin.settings.weights[key].toString()).onChange(async (value) => {
+      new import_obsidian3.Setting(containerEl).setName(name).setDesc(desc).addText((text) => text.setValue(this.plugin.settings.weights[key].toString()).onChange(async (value) => {
         const numValue = parseInt(value);
         if (!isNaN(numValue)) {
           this.plugin.settings.weights[key] = numValue;
@@ -4017,10 +3860,10 @@ var LoreBookConverterSettingTab = class extends import_obsidian4.PluginSettingTa
 };
 
 // src/main.ts
-var LoreBookConverterPlugin = class extends import_obsidian5.Plugin {
+var LoreBookConverterPlugin = class extends import_obsidian4.Plugin {
   async onload() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
-    (0, import_obsidian5.addIcon)("lorebook", `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+    this.settings = mergeSettings(await this.loadData());
+    (0, import_obsidian4.addIcon)("lorebook", `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
       <path fill="currentColor" d="M25,10 L80,10 C85,10 90,15 90,20 L90,80 C90,85 85,90 80,90 L25,90 C20,90 15,85 15,80 L15,20 C15,15 20,10 25,10 Z M25,20 L25,80 L80,80 L80,20 Z M35,30 L70,30 L70,35 L35,35 Z M35,45 L70,45 L70,50 L35,50 Z M35,60 L70,60 L70,65 L35,65 Z"/>
     </svg>`);
     this.addSettingTab(new LoreBookConverterSettingTab(this.app, this));
@@ -4043,11 +3886,11 @@ var LoreBookConverterPlugin = class extends import_obsidian5.Plugin {
           const activeFile = this.app.workspace.getActiveFile();
           if (activeFile) {
             await this.app.vault.modify(activeFile, template);
-            new import_obsidian5.Notice(`Template applied to ${activeFile.name}`);
+            new import_obsidian4.Notice(`Template applied to ${activeFile.name}`);
           } else {
             const fileName = `Lorebook_Entry_${Date.now()}.md`;
             await this.app.vault.create(fileName, template);
-            new import_obsidian5.Notice(`Created new template: ${fileName}`);
+            new import_obsidian4.Notice(`Created new template: ${fileName}`);
           }
         } catch (error) {
           console.error("Template creation cancelled", error);
@@ -4055,28 +3898,19 @@ var LoreBookConverterPlugin = class extends import_obsidian5.Plugin {
       }
     });
   }
-  async saveData(settings) {
-    await super.saveData(settings);
-  }
   // This is the main conversion function
   async convertToLorebook() {
     try {
-      const fileProcessor = new FileProcessor(this.app);
+      const fileProcessor = new FileProcessor(this.app, this.settings.defaultEntry);
       const files = this.app.vault.getMarkdownFiles();
       const progress = new ProgressBar(
         files.length + 2,
         // Files + graph building + exporting
         "Analyzing vault structure..."
       );
-      await fileProcessor.findRootFile(progress);
-      await fileProcessor.processFiles(files, progress);
+      const { notes, rootPath } = await fileProcessor.processFiles(files, progress);
       progress.setStatus("Building relationship graph...");
-      const graphAnalyzer = new GraphAnalyzer(
-        fileProcessor.getEntries(),
-        fileProcessor.getFilenameToUid(),
-        this.settings,
-        fileProcessor.getRootUid()
-      );
+      const graphAnalyzer = new GraphAnalyzer(notes, this.settings.weights, rootPath);
       graphAnalyzer.buildGraph();
       progress.update();
       progress.setStatus("Calculating entry priorities...");
@@ -4084,12 +3918,12 @@ var LoreBookConverterPlugin = class extends import_obsidian5.Plugin {
       progress.setStatus("Exporting to JSON...");
       const outputPath = this.settings.outputPath || `${this.app.vault.getName()}.json`;
       const exporter = new LoreBookExporter(this.app);
-      await exporter.exportLoreBookJson(fileProcessor.getEntries(), outputPath, this.settings);
+      await exporter.exportLoreBookJson(notes, outputPath, this.settings);
       progress.update();
-      progress.success(`Conversion complete! Processed ${Object.keys(fileProcessor.getEntries()).length} entries.`);
+      progress.success(`Conversion complete! Processed ${notes.length} entries.`);
     } catch (error) {
       console.error("Conversion failed:", error);
-      new import_obsidian5.Notice(`Conversion failed: ${error.message}`);
+      new import_obsidian4.Notice(`Conversion failed: ${error.message}`);
     }
   }
 };

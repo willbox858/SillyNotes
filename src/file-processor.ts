@@ -1,395 +1,65 @@
 import { App, TFile } from 'obsidian';
-import * as path from 'path';
-import { LoreBookEntry } from './models';
+import { ConverterSettings, Note } from './models';
+import { buildNote, parseNote } from './note-parser';
 import { ProgressBar } from './progress-bar';
 
+// Used when no note carries the "# Root" marker. Vault root only.
+const ROOT_FILE_CANDIDATES = ['Root.md', 'root.md', 'index.md', 'World.md', 'world.md'];
+
+export interface ProcessResult {
+  notes: Note[];
+  rootPath: string | null;
+  skipped: string[];   // paths that could not be read
+  warnings: string[];  // "path: message" for fields that were ignored
+}
+
+// The Obsidian side of parsing: reads the vault and asks Obsidian how links
+// resolve. Everything else lives in note-parser.
 export class FileProcessor {
   private app: App;
-  private filenameToUid: {[key: string]: number} = {};
-  private entries: {[key: number]: LoreBookEntry} = {};
-  private nextUid: number = 0;
-  private rootUid: number | null = null;
+  private defaultEntry: ConverterSettings['defaultEntry'];
 
-  constructor(app: App) {
+  constructor(app: App, defaultEntry: ConverterSettings['defaultEntry']) {
     this.app = app;
+    this.defaultEntry = defaultEntry;
   }
 
-  generateUid(): number {
-    const uid = this.nextUid;
-    this.nextUid += 1;
-    return uid;
-  }
+  async processFiles(files: TFile[], progress: ProgressBar): Promise<ProcessResult> {
+    const result: ProcessResult = { notes: [], rootPath: null, skipped: [], warnings: [] };
 
-  extractWikilinks(content: string): string[] {
-    const pattern = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
-    const links: string[] = [];
-    let match;
-    
-    while ((match = pattern.exec(content)) !== null) {
-      let link = match[1].trim();
-      links.push(link);
-      
-      // Also add the base name
-      const base = path.basename(link);
-      if (base !== link) {
-        links.push(base);
-      }
-      
-      // Add variants with spaces replaced
-      if (link.includes(' ')) {
-        links.push(link.replace(/ /g, '-'));
-        links.push(link.replace(/ /g, '_'));
-      }
-    }
-    
-    return [...new Set(links)]; // Remove duplicates
-  }
+    // Path order keeps uids, and so the export, stable between runs
+    const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
-  isValidLoreBookEntry(content: string): boolean {
-    // Check if it has at least one of these tags: title, comment, key, keywords
-    // We don't require content tag anymore as we'll use the entire file as content if not specified
-    const hasIdentifier = /^# ([Tt]itle|[Cc]omment|[Kk]ey|[Kk]eywords):/m.test(content);
-    
-    // It's a valid entry if it has at least one identifier tag
-    // If no identifier tags, we'll still try to parse it but with lower threshold
-    return hasIdentifier || content.trim().length > 0;
-  }
+    for (const file of sorted) {
+      progress.setStatus(`Processing file ${result.notes.length + 1}/${sorted.length}: ${file.basename}`);
 
-  parseDetailedMarkdown(content: string): any {
-    // Create an object to store all parsed values
-    const parsed: any = {};
-    
-    // Helper function to get specific predefined tags
-    const getTag = (tag: string) => {
-      const regex = new RegExp(`^# ${tag}: ?(.+)$`, 'mi'); // Case-insensitive match
-      const match = content.match(regex);
-      return match ? match[1].trim() : '';
-    };
-    
-    // Try to extract content section first (special case due to multiline nature)
-    const contentMatch = content.match(/^# [Cc]ontent:(?:[ \t]*\n)?([\s\S]+?)(?=^#|\s*$)/m);
-    
-    // If content tag found, use that section. Otherwise use the entire file content
-    if (contentMatch && contentMatch[1]) {
-      parsed.content = contentMatch[1].trim();
-    } else {
-      // Check if there are any # tags in the file
-      const hasTags = /^# [A-Za-z0-9_]+:/m.test(content);
-      
-      if (hasTags) {
-        // Extract all lines that don't start with a # tag
-        const nonTagLines = content.split('\n')
-          .filter(line => !line.trim().startsWith('# '))
-          .join('\n');
-        
-        parsed.content = nonTagLines.trim();
-      } else {
-        // No tags at all, use entire content
-        parsed.content = content.trim();
-      }
-    }
-    
-    // Process all other fields with format: # fieldName: value
-    const arbitraryFieldPattern = /^# ([a-zA-Z0-9_\s]+): ?(.+?)$/gim; // Case-insensitive, multiline, allow spaces
-    let fieldMatch;
-    
-    // Known array fields that should be parsed as comma-separated values
-    const arrayFields = ['key', 'keysecondary', 'keywords'];
-    
-    // Known boolean fields for validation
-    const booleanFields = [
-      'constant', 'vectorized', 'selective', 'addmemo', 'useprobability', 
-      'disable', 'excluderecursion', 'preventrecursion', 'delayuntilrecursion', 
-      'groupoverride'
-    ];
-    
-    // Known numeric fields for validation
-    const numericFields = [
-      'selectivelogic', 'order', 'position', 'probability', 
-      'depth', 'groupweight', 'sticky', 'cooldown', 'delay', 'displayindex'
-    ];
-    
-    while ((fieldMatch = arbitraryFieldPattern.exec(content)) !== null) {
-      // Convert field name to lowercase and remove spaces
-      const rawFieldName = fieldMatch[1].trim();
-      const fieldName = rawFieldName.toLowerCase().replace(/\s+/g, ''); 
-      let fieldValue = fieldMatch[2].trim();
-      
-      // Skip content field as it's handled separately
-      if (fieldName === 'content') {
-        continue;
-      }
-      
-      // Special handling for array fields
-      if (arrayFields.includes(fieldName)) {
-        parsed[fieldName] = fieldValue.split(',').map((v: string) => v.trim()).filter((v: string) => v);
-        continue;
-      }
-      
-      // Handle value types with validation
-      if (numericFields.includes(fieldName) || !isNaN(Number(fieldValue))) {
-        const numValue = Number(fieldValue);
-        parsed[fieldName] = !isNaN(numValue) ? numValue : fieldValue;
-      } else if (booleanFields.includes(fieldName) || /^(true|false)$/i.test(fieldValue)) {
-        parsed[fieldName] = /^true$/i.test(fieldValue);
-      } else {
-        parsed[fieldName] = fieldValue;
-      }
-    }
-    
-    // Normalize trigger method fields
-    if (parsed.triggermethod) {
-      parsed.trigger_method = parsed.triggermethod;
-      delete parsed.triggermethod;
-    }
-    
-    // Handle trigger method special case
-    if (parsed['trigger method']) {
-      const triggerMethod = parsed['trigger method'].toLowerCase();
-      delete parsed['trigger method']; // Remove the space-containing key
-      
-      parsed.trigger_method = triggerMethod;
-    }
-    
-    // Ensure only one trigger method is active based on explicit flags
-    if (parsed.vectorized === true) {
-      parsed.trigger_method = 'vectorized';
-      parsed.constant = false;
-      parsed.selective = false;
-    } else if (parsed.constant === true) {
-      parsed.trigger_method = 'constant';
-      parsed.vectorized = false;
-      parsed.selective = false;
-    } else if (parsed.selective === true) {
-      parsed.trigger_method = 'selective';
-      parsed.vectorized = false;
-      parsed.constant = false;
-    } else if (parsed.trigger_method) {
-      // If no explicit boolean flags but trigger_method is set, apply it
-      parsed.constant = parsed.trigger_method === 'constant';
-      parsed.vectorized = parsed.trigger_method === 'vectorized';
-      parsed.selective = parsed.trigger_method === 'selective';
-    } else {
-      // Don't set defaults here - this allows the entry creation to use plugin settings
-      parsed.trigger_method = null;
-    }
-    
-    // Legacy support for keywords -> key
-    if (parsed.keywords && (!parsed.key || parsed.key.length === 0)) {
-      parsed.key = parsed.keywords;
-    }
-    
-    // Special handling for title -> comment
-    if (parsed.title && (!parsed.comment || parsed.comment === '')) {
-      parsed.comment = parsed.title;
-    }
-    
-    return parsed;
-  }
-
-  async parseMarkdownFile(file: TFile): Promise<LoreBookEntry | null> {
-    try {
-      const content = await this.app.vault.read(file);
-      
-      // Only check validity if we're not accepting any field pattern
-      // This allows for much more flexible entry structure
-      if (!this.isValidLoreBookEntry(content)) {
-        return null;
-      }
-      
-      const parsed = this.parseDetailedMarkdown(content);
-      const uid = this.generateUid();
-      const name = file.basename;
-      const folder = file.parent ? file.parent.path : '';
-      
-      this.filenameToUid[name] = uid;
-      const wikilinks = this.extractWikilinks(content);
-      
-      // Get plugin settings from app
-      const plugin = (this.app as any).plugins.plugins['lorebook-converter'];
-      let defaultSettings = null;
-      if (plugin && plugin.settings) {
-        defaultSettings = plugin.settings.defaultEntry;
-      }
-      
-      // Create base entry with default values
-      const entry: LoreBookEntry = {
-        uid: uid,
-        key: parsed.key || [name], // Use parsed key if available, otherwise default to filename
-        keysecondary: parsed.keysecondary || [],
-        comment: parsed.comment || parsed.title || name, // Use parsed comment/title or default to filename
-        content: parsed.content,
-        
-        // Apply trigger method settings properly
-        constant: parsed.constant !== undefined ? parsed.constant : 
-                 (parsed.trigger_method === 'constant') ? true : 
-                 (defaultSettings ? defaultSettings.constant : false),
-        
-        vectorized: parsed.vectorized !== undefined ? parsed.vectorized : 
-                   (parsed.trigger_method === 'vectorized') ? true : 
-                   (defaultSettings ? defaultSettings.vectorized : false),
-        
-        selective: parsed.selective !== undefined ? parsed.selective : 
-                  (parsed.trigger_method === 'selective') ? true : 
-                  (defaultSettings ? defaultSettings.selective : true),
-        
-        selectiveLogic: parsed.selectivelogic !== undefined ? parsed.selectivelogic : 
-                       (defaultSettings ? defaultSettings.selectiveLogic : 0),
-        addMemo: parsed.addmemo !== undefined ? parsed.addmemo : true,
-        order: parsed.order !== undefined ? parsed.order : 0,
-        position: parsed.position !== undefined ? parsed.position : 0,
-        disable: parsed.disable !== undefined ? parsed.disable : false,
-        excludeRecursion: parsed.excluderecursion !== undefined ? parsed.excluderecursion : false,
-        preventRecursion: parsed.preventrecursion !== undefined ? parsed.preventrecursion : false,
-        delayUntilRecursion: parsed.delayuntilrecursion !== undefined ? parsed.delayuntilrecursion : false,
-        probability: parsed.probability !== undefined ? parsed.probability : 
-                   (defaultSettings ? defaultSettings.probability : 100),
-        useProbability: parsed.useprobability !== undefined ? parsed.useprobability : true,
-        depth: parsed.depth !== undefined ? parsed.depth : 
-              (defaultSettings ? defaultSettings.depth : 4),
-        group: parsed.group !== undefined ? parsed.group : folder,
-        groupOverride: parsed.groupoverride !== undefined ? parsed.groupoverride : false,
-        groupWeight: parsed.groupweight !== undefined ? parsed.groupweight : 
-                   (defaultSettings ? defaultSettings.groupWeight : 100),
-        scanDepth: parsed.scandepth !== undefined ? parsed.scandepth : null,
-        caseSensitive: parsed.casesensitive !== undefined ? parsed.casesensitive : null,
-        matchWholeWords: parsed.matchwholewords !== undefined ? parsed.matchwholewords : null,
-        useGroupScoring: parsed.usegroupscoring !== undefined ? parsed.usegroupscoring : null,
-        automationId: parsed.automationid !== undefined ? parsed.automationid : "",
-        role: parsed.role !== undefined ? parsed.role : null,
-        sticky: parsed.sticky !== undefined ? parsed.sticky : 0,
-        cooldown: parsed.cooldown !== undefined ? parsed.cooldown : 0,
-        delay: parsed.delay !== undefined ? parsed.delay : 0,
-        displayIndex: parsed.displayindex !== undefined ? parsed.displayindex : 0,
-        wikilinks: wikilinks
-      };
-      
-      return entry;
-    } catch (e) {
-      console.error(`Error processing ${file.path}:`, e);
-      return null;
-    }
-  }
-
-  async findRootFile(progress: ProgressBar): Promise<void> {
-    // First search for files with '# Root' tag
-    progress.setStatus("Searching for root file...");
-    const files = this.app.vault.getMarkdownFiles();
-    let rootFileFound = false;
-    
-    // First try to find a file with the '# Root' marker
-    for (const file of files) {
       try {
-        const content = await this.app.vault.read(file);
-        
-        // Check if the file has the '# Root' marker
-        if (/^# Root\s*$/m.test(content)) {
-          progress.setStatus(`Found root file with '# Root' marker: ${file.path}`);
-          
-          const entry = await this.parseMarkdownFile(file);
-          if (entry) {
-            this.rootUid = entry.uid;
-            const baseName = file.basename;
-            this.filenameToUid[baseName] = entry.uid;
-            this.entries[entry.uid] = entry;
-            rootFileFound = true;
-            break;
+        const text = await this.app.vault.read(file);
+
+        if (text.trim().length > 0) {
+          const parsed = parseNote(text);
+          const links = Object.keys(this.app.metadataCache.resolvedLinks[file.path] ?? {});
+
+          result.notes.push(buildNote(result.notes.length, file.path, parsed, links, this.defaultEntry));
+          result.warnings.push(...parsed.warnings.map(w => `${file.path}: ${w}`));
+
+          if (parsed.isRoot && result.rootPath === null) {
+            result.rootPath = file.path;
           }
         }
       } catch (e) {
-        console.error(`Error checking file ${file.path} for Root marker:`, e);
+        console.error(`Error processing ${file.path}:`, e);
+        result.skipped.push(file.path);
       }
-    }
-    
-    // If no file with '# Root' marker was found, fall back to standard filename approach
-    if (!rootFileFound) {
-      const rootCandidates = ['Root.md', 'root.md', 'index.md', 'World.md', 'world.md'];
-      
-      for (const rootFile of rootCandidates) {
-        const rootFileObj = this.app.vault.getAbstractFileByPath(rootFile);
-        
-        if (rootFileObj instanceof TFile) {
-          progress.setStatus(`Found root file by name: ${rootFile}`);
-          
-          try {
-            const entry = await this.parseMarkdownFile(rootFileObj);
-            if (entry) {
-              this.rootUid = entry.uid;
-              const baseName = rootFileObj.basename;
-              this.filenameToUid[baseName] = entry.uid;
-              this.entries[entry.uid] = entry;
-              rootFileFound = true;
-            }
-          } catch (e) {
-            console.error(`Error processing root file ${rootFile}:`, e);
-          }
-          
-          if (this.rootUid !== null) {
-            break;
-          }
-        }
-      }
-    }
-    
-    if (this.rootUid !== null) {
-      console.log(`Using designated root (UID: ${this.rootUid})`);
-    } else {
-      console.log("No designated root file found, will determine root based on graph metrics");
-    }
-  }
 
-  async processFiles(files: TFile[], progress: ProgressBar): Promise<void> {
-    const total = files.length;
-    let processed = 0;
-    
-    for (const file of files) {
-      // Skip the root file if we already processed it
-      if (this.rootUid !== null && 
-          this.filenameToUid[file.basename] === this.rootUid) {
-        progress.update();
-        processed++;
-        continue;
-      }
-      
-      progress.setStatus(`Processing file ${processed+1}/${total}: ${file.basename}`);
-      
-      const entry = await this.parseMarkdownFile(file);
-      
-      if (entry) {
-        const baseName = file.basename;
-        this.filenameToUid[baseName] = entry.uid;
-        
-        // Also store with folder path
-        if (file.parent && file.parent.path) {
-          const key = `${file.parent.path}/${baseName}`;
-          this.filenameToUid[key] = entry.uid;
-        }
-        
-        this.entries[entry.uid] = entry;
-      }
-      
-      // Update progress
       progress.update();
-      processed++;
     }
-  }
-  
-  getRootUid(): number | null {
-    return this.rootUid;
-  }
-  
-  getFilenameToUid(): {[key: string]: number} {
-    return this.filenameToUid;
-  }
-  
-  getEntries(): {[key: number]: LoreBookEntry} {
-    return this.entries;
-  }
-  
-  reset(): void {
-    this.filenameToUid = {};
-    this.entries = {};
-    this.nextUid = 0;
-    this.rootUid = null;
+
+    if (result.rootPath === null) {
+      const paths = new Set(result.notes.map(note => note.path));
+      result.rootPath = ROOT_FILE_CANDIDATES.find(candidate => paths.has(candidate)) ?? null;
+    }
+
+    return result;
   }
 }

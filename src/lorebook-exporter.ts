@@ -1,7 +1,20 @@
-import { App } from 'obsidian';
+import type { App } from 'obsidian';
 import * as fs from 'fs';
 import * as path from 'path';
-import { LoreBookEntry, LoreBook, ConverterSettings } from './models';
+import { LoreBook, ConverterSettings, Note } from './models';
+
+export function buildLoreBook(notes: Note[], settings: ConverterSettings): LoreBook {
+  const lorebook: LoreBook = {
+    entries: {},
+    settings: { ...settings.defaultLoreBook }
+  };
+  
+  for (const note of notes) {
+    lorebook.entries[note.entry.uid.toString()] = note.entry;
+  }
+  
+  return lorebook;
+}
 
 export class LoreBookExporter {
   private app: App;
@@ -11,58 +24,11 @@ export class LoreBookExporter {
   }
   
   async exportLoreBookJson(
-    entries: {[key: number]: LoreBookEntry}, 
+    notes: Note[],
     outputPath: string,
     settings: ConverterSettings
   ): Promise<void> {
-    // Create entries dictionary with string keys and remove wikilinks
-    const entriesDict: {[key: string]: Omit<LoreBookEntry, 'wikilinks'>} = {};
-    
-    for (const [uid, entry] of Object.entries(entries)) {
-      const { wikilinks, ...entryWithoutWikilinks } = entry;
-      
-      // Apply default entry settings for any entries that haven't set these properties yet
-      // Only apply defaults for trigger methods if NONE are set to true
-      if (!entry.constant && !entry.vectorized && !entry.selective) {
-        // Apply default trigger method from settings
-        entry.constant = settings.defaultEntry.constant;
-        entry.vectorized = settings.defaultEntry.vectorized;
-        entry.selective = settings.defaultEntry.selective;
-      } else {
-        // Ensure only one trigger method is active
-        // If multiple are somehow true, prioritize in this order: constant > vectorized > selective
-        if (entry.constant) {
-          entry.vectorized = false;
-          entry.selective = false;
-        } else if (entry.vectorized) {
-          entry.constant = false;
-          entry.selective = false;
-        } else if (entry.selective) {
-          entry.constant = false;
-          entry.vectorized = false;
-        }
-      }
-      
-      // Apply other defaults
-      if (entry.selectiveLogic === undefined) entry.selectiveLogic = settings.defaultEntry.selectiveLogic;
-      if (entry.probability === undefined) entry.probability = settings.defaultEntry.probability;
-      if (entry.depth === undefined) entry.depth = settings.defaultEntry.depth;
-      if (entry.groupWeight === undefined) entry.groupWeight = settings.defaultEntry.groupWeight;
-      
-      entriesDict[uid] = entryWithoutWikilinks;
-    }
-    
-    // Create the lorebook structure with default settings
-    const lorebook: LoreBook = {
-      entries: entriesDict as any, // Type assertion to satisfy TypeScript
-      settings: {
-        orderByTitle: settings.defaultLoreBook.orderByTitle,
-        useDroste: settings.defaultLoreBook.useDroste,
-        useRecursion: settings.defaultLoreBook.useRecursion,
-        tokenBudget: settings.defaultLoreBook.tokenBudget,
-        recursionBudget: settings.defaultLoreBook.recursionBudget
-      }
-    };
+    const lorebook = buildLoreBook(notes, settings);
     
     // Save to file using Electron's fs module (available in Obsidian desktop)
     try {
@@ -84,7 +50,7 @@ export class LoreBookExporter {
         fs.writeFileSync(outputPath, JSON.stringify(lorebook, null, 2), 'utf8');
       }
       
-      console.log(`Successfully exported ${Object.keys(entries).length} entries to ${outputPath}`);
+      console.log(`Successfully exported ${notes.length} entries to ${outputPath}`);
     } catch (e) {
       console.error(`Error writing JSON to ${outputPath}:`, e);
       throw e;

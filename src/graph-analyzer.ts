@@ -1,77 +1,65 @@
 import Graph from 'graphology';
 import pagerank from 'graphology-metrics/centrality/pagerank';
 import betweenness from 'graphology-metrics/centrality/betweenness';
-import { LoreBookEntry } from './models';
-import { ConverterSettings } from './models';
+import { ConverterSettings, Note } from './models';
+
+const PAGERANK_OPTIONS = {
+  alpha: 0.85,
+  tolerance: 1e-6,
+  maxIterations: 100,
+  getEdgeWeight: () => 1
+};
 
 export class GraphAnalyzer {
   private graph: Graph = new Graph({ type: 'directed' });
-  private entries: {[key: number]: LoreBookEntry};
-  private filenameToUid: {[key: string]: number};
-  private settings: ConverterSettings;
-  private rootUid: number | null;
+  private notes: Note[];
+  private weights: ConverterSettings['weights'];
+  private rootPath: string | null;
   
+  // Graph nodes are note paths
   constructor(
-    entries: {[key: number]: LoreBookEntry}, 
-    filenameToUid: {[key: string]: number},
-    settings: ConverterSettings,
-    rootUid: number | null
+    notes: Note[],
+    weights: ConverterSettings['weights'],
+    rootPath: string | null
   ) {
-    this.entries = entries;
-    this.filenameToUid = filenameToUid;
-    this.settings = settings;
-    this.rootUid = rootUid;
+    this.notes = notes;
+    this.weights = weights;
+    this.rootPath = rootPath;
   }
   
   buildGraph(): void {
     // Initialize the graphology graph
     this.graph = new Graph({ type: 'directed' });
     
-    // Add all nodes to the graph
-    for (const uid of Object.keys(this.entries).map(Number)) {
-      this.graph.addNode(uid.toString(), { 
-        entry: this.entries[uid] 
-      });
+    for (const note of this.notes) {
+      this.graph.addNode(note.path);
     }
     
-    // Add all edges based on wikilinks
-    console.log("Building relationship graph based on wikilinks");
-    
-    for (const [uid, entry] of Object.entries(this.entries)) {
-      if (entry.wikilinks) {
-        for (const link of entry.wikilinks) {
-          if (link in this.filenameToUid) {
-            const linkedUid = this.filenameToUid[link];
-            if (linkedUid in this.entries) {
-              // Create edge from source to target
-              try {
-                this.graph.addEdge(uid, linkedUid.toString());
-              } catch (e) {
-                // Edge might already exist, ignore
-              }
-            }
-          }
+    // One edge per linked pair; links to non-notes and self-links are ignored
+    for (const note of this.notes) {
+      for (const link of note.links) {
+        if (link !== note.path && this.graph.hasNode(link)) {
+          this.graph.mergeEdge(note.path, link);
         }
       }
     }
-    
-    console.log(`Created graph with ${this.graph.order} nodes and ${this.graph.size} edges`);
   }
 
   calculateEntryPriorities(): void {
-    console.log("Calculating entry priorities with graphology");
+    // The centrality metrics throw on an empty graph
+    if (this.notes.length === 0) return;
     
     // Calculate BFS depths from root
-    const hierarchyDepths: {[key: number]: number} = {};
+    const hierarchyDepths: {[key: string]: number} = {};
     let maxHierarchyDepth = 0;
     
-    if (this.rootUid !== null) {
-      const queue: [string, number][] = [[this.rootUid.toString(), 0]];
-      const visited = new Set<string>([this.rootUid.toString()]);
+    if (this.rootPath !== null && this.graph.hasNode(this.rootPath)) {
+      const queue: [string, number][] = [[this.rootPath, 0]];
+      const visited = new Set<string>([this.rootPath]);
       
       while (queue.length > 0) {
         const [node, depth] = queue.shift()!;
-        hierarchyDepths[parseInt(node)] = depth;
+        hierarchyDepths[node] = depth;
         maxHierarchyDepth = Math.max(maxHierarchyDepth, depth);
         
         // Use graphology's outNeighbors method
@@ -86,86 +74,56 @@ export class GraphAnalyzer {
     maxHierarchyDepth = Math.max(maxHierarchyDepth, 1);
     
     // Calculate in-degree and out-degree
-    const inDegree: {[key: number]: number} = {};
-    const outDegree: {[key: number]: number} = {};
+    const inDegree: {[key: string]: number} = {};
+    const outDegree: {[key: string]: number} = {};
     let maxInDegree = 1;
     let maxOutDegree = 1;
     
     this.graph.forEachNode(node => {
-      const nodeId = parseInt(node);
-      inDegree[nodeId] = this.graph.inDegree(node);
-      outDegree[nodeId] = this.graph.outDegree(node);
+      inDegree[node] = this.graph.inDegree(node);
+      outDegree[node] = this.graph.outDegree(node);
       
-      maxInDegree = Math.max(maxInDegree, inDegree[nodeId]);
-      maxOutDegree = Math.max(maxOutDegree, outDegree[nodeId]);
+      maxInDegree = Math.max(maxInDegree, inDegree[node]);
+      maxOutDegree = Math.max(maxOutDegree, outDegree[node]);
     });
     
     // Calculate total degree
-    const totalDegree: {[key: number]: number} = {};
+    const totalDegree: {[key: string]: number} = {};
     let maxTotalDegree = 1;
     
     this.graph.forEachNode(node => {
-      const nodeId = parseInt(node);
-      totalDegree[nodeId] = this.graph.degree(node);
-      maxTotalDegree = Math.max(maxTotalDegree, totalDegree[nodeId]);
+      totalDegree[node] = this.graph.degree(node);
+      maxTotalDegree = Math.max(maxTotalDegree, totalDegree[node]);
     });
     
-    // Calculate PageRank using graphology-metrics
-    const prOptions = {
-      alpha: 0.85,
-      tolerance: 1e-6,
-      maxIterations: 100,
-      getEdgeWeight: () => 1
-    };
-    
-    const pageRankResult = pagerank(this.graph, prOptions);
-    
-    // Convert the results from node strings to numeric UIDs
-    const pageRankByUID: {[key: number]: number} = {};
-    let maxPageRank = 0;
-    
-    for (const [node, rank] of Object.entries(pageRankResult)) {
-      const nodeId = parseInt(node);
-      pageRankByUID[nodeId] = rank;
-      maxPageRank = Math.max(maxPageRank, rank);
+    // PageRank throws when it fails to converge; score it as zero in that case
+    let pageRank: {[key: string]: number} = {};
+    try {
+      pageRank = pagerank(this.graph, PAGERANK_OPTIONS);
+    } catch (e) {
+      console.warn('PageRank did not converge, ignoring it for this export:', e);
     }
-    maxPageRank = maxPageRank || 1; // Avoid division by zero
+    const maxPageRank = Math.max(0, ...Object.values(pageRank)) || 1; // Avoid division by zero
     
-    // Calculate betweenness centrality using graphology-metrics
-    const betweennessResult = betweenness(this.graph);
+    const betweennessScores: {[key: string]: number} = betweenness(this.graph);
+    const maxBetweenness = Math.max(0, ...Object.values(betweennessScores)) || 1; // Avoid division by zero
     
-    // Convert the results from node strings to numeric UIDs
-    const betweennessByUID: {[key: number]: number} = {};
-    let maxBetweenness = 0;
+    const maxFileDepth = Math.max(1, ...this.notes.map(note => note.depth));
     
-    for (const [node, bc] of Object.entries(betweennessResult)) {
-      const nodeId = parseInt(node);
-      betweennessByUID[nodeId] = bc;
-      maxBetweenness = Math.max(maxBetweenness, bc);
-    }
-    maxBetweenness = maxBetweenness || 1; // Avoid division by zero
+    // Compute priorities. Notes that set "# Order:" themselves keep it.
+    const w = this.weights;
+    const computed: {note: Note, order: number}[] = [];
     
-    // File hierarchy depths
-    const fileDepths: {[key: number]: number} = {};
-    let maxFileDepth = 1;
-    
-    for (const [uid, entry] of Object.entries(this.entries)) {
-      const depth = entry.group ? entry.group.split('/').length - 1 : 0;
-      fileDepths[parseInt(uid)] = depth;
-      maxFileDepth = Math.max(maxFileDepth, depth);
-    }
-    
-    // Compute priorities
-    const w = this.settings.weights;
-    
-    for (const uid of Object.keys(this.entries).map(Number)) {
-      const hFac = (hierarchyDepths[uid] || 0) / maxHierarchyDepth;
-      const iFac = (inDegree[uid] || 0) / maxInDegree;
-      const pFac = (pageRankByUID[uid] || 0) / maxPageRank;
-      const bFac = (betweennessByUID[uid] || 0) / maxBetweenness;
-      const oFac = (outDegree[uid] || 0) / maxOutDegree;
-      const tFac = (totalDegree[uid] || 0) / maxTotalDegree;
-      const fFac = (fileDepths[uid] || 0) / maxFileDepth;
+    for (const note of this.notes) {
+      if (note.hasExplicitOrder) continue;
+      
+      const hFac = (hierarchyDepths[note.path] || 0) / maxHierarchyDepth;
+      const iFac = (inDegree[note.path] || 0) / maxInDegree;
+      const pFac = (pageRank[note.path] || 0) / maxPageRank;
+      const bFac = (betweennessScores[note.path] || 0) / maxBetweenness;
+      const oFac = (outDegree[note.path] || 0) / maxOutDegree;
+      const tFac = (totalDegree[note.path] || 0) / maxTotalDegree;
+      const fFac = note.depth / maxFileDepth;
       
       const score = (
         w.hierarchy * hFac +
@@ -177,36 +135,17 @@ export class GraphAnalyzer {
         w.file_depth * fFac
       );
       
-      this.entries[uid].order = Math.max(1, Math.floor(score));
+      computed.push({ note: note, order: Math.max(1, Math.floor(score)) });
     }
     
-    // Break ties with randomization
-    const valueCounts: {[key: number]: number[]} = {};
+    // Break ties by path so every computed order is unique and repeatable
+    computed.sort((a, b) =>
+      a.order - b.order || (a.note.path < b.note.path ? -1 : a.note.path > b.note.path ? 1 : 0));
     
-    for (const [node, entry] of Object.entries(this.entries)) {
-      const uid = parseInt(node);
-      const order = entry.order;
-      
-      if (!valueCounts[order]) {
-        valueCounts[order] = [];
-      }
-      
-      valueCounts[order].push(uid);
-    }
-    
-    for (const [val, nodes] of Object.entries(valueCounts)) {
-      if (nodes.length > 1) {
-        // Shuffle the nodes
-        for (let i = nodes.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [nodes[i], nodes[j]] = [nodes[j], nodes[i]];
-        }
-        
-        // Add small offset to break ties
-        for (let i = 0; i < nodes.length; i++) {
-          this.entries[nodes[i]].order += i + 1;
-        }
-      }
+    let previous = 0;
+    for (const { note, order } of computed) {
+      previous = Math.max(order, previous + 1);
+      note.entry.order = previous;
     }
   }
   

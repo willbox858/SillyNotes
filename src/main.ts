@@ -1,5 +1,5 @@
 import { App, Plugin, Notice, addIcon } from 'obsidian';
-import { ConverterSettings, DEFAULT_SETTINGS } from './models';
+import { ConverterSettings, mergeSettings } from './models';
 import { ProgressBar } from './progress-bar';
 import { createTemplate } from './template-creator';
 import { FileProcessor } from './file-processor';
@@ -12,7 +12,7 @@ export default class LoreBookConverterPlugin extends Plugin {
 
   async onload() {
     // Load the settings
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    this.settings = mergeSettings(await this.loadData());
 
     // Add custom icon
     addIcon('lorebook', `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
@@ -64,15 +64,11 @@ export default class LoreBookConverterPlugin extends Plugin {
     });
   }
 
-  async saveData(settings: any) {
-    await super.saveData(settings);
-  }
-  
   // This is the main conversion function
   async convertToLorebook() {
     try {
       // Initialize processors
-      const fileProcessor = new FileProcessor(this.app);
+      const fileProcessor = new FileProcessor(this.app, this.settings.defaultEntry);
       
       // Stage 1: Count files and initialize progress
       const files = this.app.vault.getMarkdownFiles();
@@ -81,38 +77,30 @@ export default class LoreBookConverterPlugin extends Plugin {
         'Analyzing vault structure...'
       );
       
-      // Stage 2: Find root file
-      await fileProcessor.findRootFile(progress);
+      // Stage 2: Read and parse all files
+      const { notes, rootPath } = await fileProcessor.processFiles(files, progress);
       
-      // Stage 3: Process all files
-      await fileProcessor.processFiles(files, progress);
-      
-      // Stage 4: Build graph
+      // Stage 3: Build graph
       progress.setStatus('Building relationship graph...');
-      const graphAnalyzer = new GraphAnalyzer(
-        fileProcessor.getEntries(),
-        fileProcessor.getFilenameToUid(),
-        this.settings,
-        fileProcessor.getRootUid()
-      );
+      const graphAnalyzer = new GraphAnalyzer(notes, this.settings.weights, rootPath);
       graphAnalyzer.buildGraph();
       progress.update();
       
-      // Stage 5: Calculate priorities
+      // Stage 4: Calculate priorities
       progress.setStatus('Calculating entry priorities...');
       graphAnalyzer.calculateEntryPriorities();
       
-      // Stage 6: Export JSON
+      // Stage 5: Export JSON
       progress.setStatus('Exporting to JSON...');
       const outputPath = this.settings.outputPath || 
                         `${this.app.vault.getName()}.json`;
       
       const exporter = new LoreBookExporter(this.app);
-      await exporter.exportLoreBookJson(fileProcessor.getEntries(), outputPath, this.settings);
+      await exporter.exportLoreBookJson(notes, outputPath, this.settings);
       progress.update();
       
       // Complete
-      progress.success(`Conversion complete! Processed ${Object.keys(fileProcessor.getEntries()).length} entries.`);
+      progress.success(`Conversion complete! Processed ${notes.length} entries.`);
     } catch (error) {
       console.error('Conversion failed:', error);
       new Notice(`Conversion failed: ${error.message}`);

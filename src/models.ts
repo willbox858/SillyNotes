@@ -22,17 +22,29 @@ export interface LoreBookEntry {
   group: string;
   groupOverride: boolean;
   groupWeight: number;
-  scanDepth: null;
-  caseSensitive: null;
-  matchWholeWords: null;
-  useGroupScoring: null;
+  scanDepth: number | null;
+  caseSensitive: boolean | null;
+  matchWholeWords: boolean | null;
+  useGroupScoring: boolean | null;
   automationId: string;
-  role: null;
+  role: number | null;
   sticky: number;
   cooldown: number;
   delay: number;
   displayIndex: number;
-  wikilinks?: string[];
+}
+
+// A vault note on its way to becoming a lorebook entry. The entry is the
+// SillyTavern output record; everything else is what the pipeline needs to
+// know about the note itself.
+export interface Note {
+  path: string;      // vault path, the note's identity
+  basename: string;  // file name without extension
+  folder: string;    // parent folder path, '' at the vault root
+  depth: number;     // folder depth, 0 at the vault root
+  links: string[];   // vault paths of the notes this note links to
+  hasExplicitOrder: boolean; // the note set "# Order:" itself
+  entry: LoreBookEntry;
 }
 
 export interface LoreBookSettings {
@@ -59,13 +71,7 @@ export interface ConverterSettings {
     file_depth: number;
   };
   outputPath: string;
-  defaultLoreBook: {
-    orderByTitle: boolean;
-    useDroste: boolean;
-    useRecursion: boolean;
-    tokenBudget: number;
-    recursionBudget: number;
-  };
+  defaultLoreBook: LoreBookSettings;
   defaultEntry: {
     constant: boolean;
     vectorized: boolean;
@@ -105,3 +111,15 @@ export const DEFAULT_SETTINGS: ConverterSettings = {
     groupWeight: 100
   }
 };
+
+// Saved settings may predate newer keys, so fill every nested object from the
+// defaults. Always returns fresh objects: DEFAULT_SETTINGS is never aliased.
+export function mergeSettings(saved: Partial<ConverterSettings> | null | undefined): ConverterSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    weights: { ...DEFAULT_SETTINGS.weights, ...saved?.weights },
+    defaultLoreBook: { ...DEFAULT_SETTINGS.defaultLoreBook, ...saved?.defaultLoreBook },
+    defaultEntry: { ...DEFAULT_SETTINGS.defaultEntry, ...saved?.defaultEntry }
+  };
+}
