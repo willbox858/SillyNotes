@@ -16,26 +16,17 @@ The Lorebook Converter Plugin converts your Obsidian notes into a Lorebook JSON 
 
 ## Installation
 
-### Manual Installation
-1. Download the latest release from the GitHub repository
-2. Extract the zip file into your vault's `.obsidian/plugins` folder
-3. Enable the plugin in Obsidian's Community Plugins settings
-
-### From Community Plugins (Coming Soon)
-1. Open Obsidian Settings
-2. Navigate to Community Plugins
-3. Search for "Lorebook Converter"
-4. Click Install and then Enable
+The plugin is not in the Community Plugins list yet. Follow the [installation guide](installation-guide.md) to install it by hand.
 
 ## Setting Up Your Notes
 
-For a note to be recognized as a Lorebook entry, it must follow this specific format:
+Every non-empty note in the source folder becomes a Lorebook entry. A note with no special formatting still works: its file name becomes the keyword and title, and its whole text becomes the content.
+
+To control an entry, add field lines. A field line starts with a single `#`, then the field name, a colon, and the value:
 
 ```markdown
 # Title: Your Entry Title
 # Keywords: keyword1, keyword2, keyword3
-# Overview: Brief description of what this entry covers
-
 # Trigger Method: selective
 # Probability: 75
 # Depth: 4
@@ -44,31 +35,45 @@ For a note to be recognized as a Lorebook entry, it must follow this specific fo
 The main content of your entry goes here...
 
 ## Additional Information
-- Add more details
-- Include relevant context
+- Subheadings and lists are part of the content
 - Link to related entries using [[Wiki Links]]
 ```
+
+Field names ignore case and spaces, so `# Trigger Method:` and `# triggermethod:` are the same field.
+
+### Content
+
+- With a `# Content:` line, the content is everything after it, up to the next field line or the end of the note.
+- Without one, the content is the whole note minus its field lines.
+
+### Fields
+
+| Field | Value | Default |
+|---|---|---|
+| Title (or Comment) | Entry title shown in SillyTavern | File name |
+| Keywords (or Key) | Comma-separated trigger words | File name |
+| Keysecondary | Comma-separated optional filter words | None |
+| Trigger Method | `selective`, `constant` or `vectorized` | From settings |
+| Selective Logic | `0` AND ANY, `1` NOT ALL, `2` NOT ANY, `3` AND ALL | From settings |
+| Probability | 0-100 | From settings |
+| Depth | Insertion depth, used with position 4 (at depth) | From settings |
+| Order | A fixed insertion order; skips the calculated one | Calculated |
+| Position | SillyTavern insertion position number | 0 |
+| Group | Inclusion group: only one triggered entry per group is inserted | None |
+| Group Weight | 0-100 | From settings |
+| Disable | `true` or `false` | false |
+
+Other SillyTavern entry fields (`Exclude Recursion`, `Prevent Recursion`, `Sticky`, `Cooldown`, `Delay`, `Scan Depth`, `Case Sensitive`, and so on) can be set the same way.
+
+A field with a value the plugin cannot use, such as `# Probability: high`, is ignored and the default applies. The result notice counts ignored fields and the developer console (`Ctrl+Shift+I`) lists them.
 
 ### Creating Entry Templates
 
 1. Use the Command Palette (`Ctrl+P` or `Cmd+P`) to run "Create Lorebook Entry Template"
 2. Fill in the details in the popup form
-3. Click "Generate Template"
+3. Click "Create Template"
 
-This will either create a new file or replace the content of your active note with the template.
-
-### Required Fields
-
-- **Title**: The name of your entry
-- **Keywords**: Comma-separated terms that will trigger this entry
-- **Content**: The main information to be included
-
-### Optional Fields
-
-- **Overview**: Brief description of the entry
-- **Trigger Method**: How the entry is triggered (options: selective, constant, vectorized)
-- **Probability**: Chance of the entry being included (0-100)
-- **Depth**: Scanning depth for this entry (1-10)
+This creates a new note named after the title, in the source folder, and opens it. Existing notes are never overwritten.
 
 ## Converting to Lorebook
 
@@ -78,19 +83,28 @@ There are two ways to convert your vault to a Lorebook:
 2. Use the Command Palette to run "Convert Vault to Lorebook"
 
 The conversion process:
-1. Scans your vault for properly formatted notes
+1. Reads every non-empty note in the source folder
 2. Builds a relationship graph based on wiki links
 3. Calculates priorities using graph metrics
 4. Exports everything to a JSON file
 
-Progress is shown in a notification with a progress bar.
+Progress is shown in a notification with a progress bar. When it finishes, a notice names the output file and reports any notes that could not be read or fields that were ignored. Running the conversion again overwrites the previous file.
 
 ## Plugin Settings
 
 Settings can be accessed from Obsidian's Settings panel under "Lorebook Converter".
 
+### Source Folder
+Only notes in this folder and its subfolders are exported. Leave it empty to export the whole vault.
+
 ### Output Path
-Set where the Lorebook JSON file will be saved. By default, it's saved in your vault root with the name of your vault (e.g., `MyVault.json`).
+Where the Lorebook JSON file is saved, either relative to the vault or as an absolute path. By default it is saved in your vault root with the name of your vault (e.g., `MyVault.json`). Missing folders are created and `.json` is added if you leave it off.
+
+### Default LoreBook Settings
+Order By Title, Use Droste Effect, Use Recursion, Token Budget and Recursion Budget are written to the `settings` block of the exported file as they are. The plugin itself does not act on them.
+
+### Default Entry Settings
+Used for any note that does not set the field itself: trigger method, selective logic, probability, depth and group weight.
 
 ### Priority Weights
 Adjust how different factors affect entry priority in the Lorebook:
@@ -103,37 +117,40 @@ Adjust how different factors affect entry priority in the Lorebook:
 - **Out-Degree**: Number of outgoing links
 - **Total Degree**: Total number of links (in + out)
 
-Higher weights give that factor more influence on the final order.
+Higher weights give that factor more influence on the final order. Only the size of the weights relative to each other matters. Negative weights are not accepted. "Reset weights" restores the defaults.
 
 ## How It Works
 
 ### Root Document
-The plugin looks for a root document (Root.md, root.md, index.md, World.md, or world.md) as the starting point for hierarchy calculations. If none is found, it determines the root based on other graph metrics.
+The root document is the starting point for the hierarchy metric. The plugin uses the first note (in path order) that has `# Root` on a line of its own. If no note has the marker, it looks in the vault root for Root.md, root.md, index.md, World.md or world.md. If there is no root at all, the hierarchy metric is zero for every note and the result notice says so.
 
 ### Graph Analysis
 The plugin builds a directed graph where:
 - Each node is a document
-- Each edge represents a wiki link from one document to another
+- Each edge represents a link from one document to another, resolved the same way Obsidian resolves it (aliases, headings and folder paths all work)
 
 It then performs various graph analysis operations:
-1. **Hierarchy**: BFS traversal from the root
+1. **Hierarchy**: Link distance from the root; farther notes score higher
 2. **In-Degree**: Count of incoming links
 3. **PageRank**: Google's algorithm for page importance
 4. **Betweenness Centrality**: Frequency of appearing on shortest paths
-5. **File Structure**: Depth in folder hierarchy
+5. **File Structure**: Depth in folder hierarchy; deeper notes score higher
 
 ### Priority Calculation
-Entry priority is calculated as a weighted sum of normalized metrics. Lower order numbers (higher priority) appear earlier in the Lorebook.
+Each entry's Order is a weighted sum of normalized metrics, with a minimum of 1. Ties are broken by note path, so every calculated Order is unique and the same vault always produces the same file. A note that sets `# Order:` keeps its own value.
+
+In SillyTavern, entries with a larger Order are inserted closer to the end of the context, where they have more effect on the output.
 
 ## Troubleshooting
 
 ### Notes Not Converting
-- Check if your notes follow the required format with `# Title:`, `# Keywords:`, and `# Content:` sections
-- Ensure your markdown is properly formatted with no syntax errors
+- Empty notes are left out
+- Check the Source Folder setting: notes outside it are not exported
+- If the result notice reports unreadable notes or ignored fields, open the developer console (`Ctrl+Shift+I`) for the list
 
 ### Missing Relationships
 - Make sure you're using wiki links `[[Like This]]` to connect notes
-- Check that linked notes also follow the Lorebook entry format
+- Links to notes outside the source folder, or to notes that do not exist, are not counted
 
 ### Export Errors
 - Check if the output path is valid and accessible
@@ -151,3 +168,4 @@ To build from source:
 2. Run `npm install` to install dependencies
 3. Run `npm run dev` for development (watches for changes)
 4. Run `npm run build` for production build
+5. Run `npm test` for the unit tests

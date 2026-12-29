@@ -8,7 +8,7 @@ I built this tool mostly because I was disappointed with what the current offers
 The system is pretty simple at it's core. It takes .md files that follow some formatting rules, and converts them into a .json that can be used as World Info for SillyTavern. 
 
 However, in addition to the .md to .json conversion, the system is capable of calculating the Priority or Order of a particular entry based on a variety of metrics that users can tweak the weighting of based on there preferences. This system creates a graph from the given .md files using embedded wikilinks within to determine the edges of the graph. From there, we can calculate a wide variety of metrics. Currently, there are 7 different metrics you can adjust the weighting for, they are as follows:
-- Hierarchy: How close a file is to a designated "root" document, with closer documents scoring higher.
+- Hierarchy: How far a file is from a designated "root" document, counted in links. Documents farther from the root score higher, and the root itself scores lowest.
 - In Degree: How many links point towards a document, so documents that are frequently referenced are scored higher.
 - Page Rank: A measurement of the overall importance of a file based on it's graph centrality, with the documents score increasing based on it's importance.
 - Betweenness: How important this document is as a connector or bridge between different parts of the graph.
@@ -16,7 +16,21 @@ However, in addition to the .md to .json conversion, the system is capable of ca
 - Total Degree: The total number of incoming and outgoing links a document has.
 - File Depth: How deep within the file or folder hierarchy a document is, with deeper files scoring higher values. Meant to increase the score of more specific documents
 
+The weighted sum becomes the entry's Order. In SillyTavern, entries with a larger Order are inserted closer to the end of the context, where they have more effect on the output.
+
+### How do I use it?
+1. Copy `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/lorebook-converter/` in your vault and enable the plugin. See the [installation guide](docs/installation-guide.md).
+2. Write notes. Any non-empty note becomes an entry; lines like `# Keywords: dragon, wyrm` set its fields. Run the "Create Lorebook Entry Template" command for a starting point.
+3. Mark one note as the root by putting `# Root` on a line of its own.
+4. Run "Convert Vault to Lorebook" from the command palette or the ribbon icon. The result notice tells you where the `.json` went.
+
+The note format, every setting, and how the Order is calculated are covered in the [documentation](docs/documentation.md).
+
+### Development
+- `npm install`, then `npm run dev` to rebuild on change or `npm run build` for a production build.
+- `npm test` runs the unit tests. Parsing, graph scoring and export are plain TypeScript in `src/note-parser.ts`, `src/graph-analyzer.ts` and `src/lorebook-exporter.ts`, and are tested without Obsidian.
+
 ### TODO:
 - [ ] .json importing: Enable users to import World Info.
 - [ ] tune default weightings: The current default weightings aren't ideal, and I need to tune them some. However, users can already modify weighting on their own, so it's not a priority.
-- [ ] fix template exporter: The user should be able to generate a template file that they can use as a base for any World Info entries they want to make.
+- [x] fix template exporter: The user should be able to generate a template file that they can use as a base for any World Info entries they want to make.

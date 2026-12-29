@@ -4,7 +4,7 @@ This guide will help you install the Lorebook Converter plugin for Obsidian. Sin
 
 ## Prerequisites
 
-- [Obsidian](https://obsidian.md/) (version 0.15.0 or higher)
+- [Obsidian](https://obsidian.md/) desktop (version 0.15.0 or higher); the plugin does not run on mobile
 - A basic understanding of file management
 - Comfort with accessing hidden folders (like `.obsidian`)
 
@@ -15,7 +15,7 @@ This guide will help you install the Lorebook Converter plugin for Obsidian. Sin
 1. **Download the plugin files**
    - Create a new folder named `lorebook-converter` in your Obsidian vault's plugins directory:
      - Path: `.obsidian/plugins/lorebook-converter/`
-   - Place the following files in this folder:
+   - Download the following files from the [repository](https://github.com/willbox858/SillyNotes) and place them in this folder:
      - `main.js` (compiled JavaScript file)
      - `manifest.json` (plugin metadata)
      - `styles.css` (styling for the plugin)
@@ -35,7 +35,7 @@ This guide will help you install the Lorebook Converter plugin for Obsidian. Sin
    - Open Obsidian
    - Go to Settings (gear icon in the lower left)
    - Navigate to "Community plugins"
-   - Disable "Safe mode" if it's enabled
+   - Turn off "Restricted mode" if it's on
    - Find "Lorebook Converter" in your list of installed plugins
    - Toggle the switch to enable it
 
@@ -49,12 +49,12 @@ If you prefer to build the plugin from source:
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/yourusername/obsidian-lorebook-converter.git
+   git clone https://github.com/willbox858/SillyNotes.git
    ```
 
 2. **Install dependencies**
    ```bash
-   cd obsidian-lorebook-converter
+   cd SillyNotes
    npm install
    ```
 
@@ -64,7 +64,7 @@ If you prefer to build the plugin from source:
    ```
 
 4. **Copy the built files to your Obsidian vault**
-   - Copy the `main.js`, `manifest.json`, and `styles.css` files from the build directory to `.obsidian/plugins/lorebook-converter/` in your vault
+   - Copy the `main.js`, `manifest.json`, and `styles.css` files from the repository root to `.obsidian/plugins/lorebook-converter/` in your vault
 
 5. **Enable the plugin in Obsidian** (same as in Method 1, Step 3)
 
@@ -72,7 +72,7 @@ If you prefer to build the plugin from source:
 
 1. **Configure plugin settings**
    - Go to Settings → Lorebook Converter
-   - Set the output path for your Lorebook JSON file
+   - Set the source folder and the output path for your Lorebook JSON file
    - Adjust priority weights if needed
 
 2. **Try creating a template**
@@ -81,7 +81,7 @@ If you prefer to build the plugin from source:
    - Fill in the form and create your first template
 
 3. **Convert your vault**
-   - Ensure your markdown files follow the required format (see README)
+   - Any non-empty note becomes an entry; see the [documentation](documentation.md) for the fields you can set
    - Click the book icon in the sidebar or use the command palette to start conversion
    - Monitor the progress bar as your vault is converted
 
@@ -90,7 +90,7 @@ If you prefer to build the plugin from source:
 - **Plugin doesn't appear in settings**: Make sure all files are in the correct location and properly named
 - **Command palette commands don't appear**: Try restarting Obsidian
 - **Conversion fails**: Check the console (Ctrl+Shift+I) for error messages
-- **Plugin doesn't recognize files**: Ensure your files follow the required format with Title, Keywords, and Content sections
+- **Notes are missing from the export**: Check the Source Folder setting; empty notes are left out
 
 ## Updates
 
@@ -104,7 +104,7 @@ Since this is a manual installation, you'll need to manually update the plugin w
 
 If you encounter any issues with installation or usage, please:
 
-1. Check the README and DOCUMENTATION files
+1. Check the [documentation](documentation.md)
 2. Look for error messages in the developer console (Ctrl+Shift+I)
 3. Reach out through the GitHub repository's issues section
 
