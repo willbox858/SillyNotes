@@ -176,7 +176,7 @@ export class LoreBookConverterSettingTab extends PluginSettingTab {
     // Priority Weights section
     new Setting(containerEl)
       .setName('Priority Weights')
-      .setDesc('Each note gets an importance score from the weighted sum of these factors. Only the size of the weights relative to each other matters. The most important note gets the smallest order, which SillyTavern inserts first in the context.')
+      .setDesc('Each note gets an importance score from the weighted sum of these factors. Only the size of the weights relative to each other matters. The most important note gets the largest order: SillyTavern gives it the token budget first and inserts it closest to the end of the context.')
       .setHeading()
       .addButton(button => button
         .setButtonText('Reset weights')

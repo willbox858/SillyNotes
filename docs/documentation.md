@@ -137,9 +137,9 @@ It then performs various graph analysis operations:
 5. **File Structure**: Depth in folder hierarchy; deeper notes score higher
 
 ### Priority Calculation
-Each entry's importance is a weighted sum of normalized metrics. The most important entry gets Order 1 and less important entries get larger numbers. Ties are broken by note path, so every calculated Order is unique and the same vault always produces the same file. A note that sets `# Order:` keeps its own value.
+Each entry's importance is a weighted sum of normalized metrics. The more important the entry, the larger its Order, with a minimum of 1. Ties are broken by note path, so every calculated Order is unique and the same vault always produces the same file. A note that sets `# Order:` keeps its own value.
 
-SillyTavern inserts entries with a smaller Order earlier in the context, so important entries come first. Two side effects of that in SillyTavern: text nearer the end of the context usually has more effect on the output, and when the token budget runs out, entries with a larger Order are kept first.
+SillyTavern treats a larger Order as higher priority in two ways: those entries get the token budget first, so they are the last to be dropped, and they are inserted closer to the end of the context, where they have more effect on the output.
 
 ## Troubleshooting
 

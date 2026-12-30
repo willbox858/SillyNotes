@@ -139,10 +139,9 @@ export class GraphAnalyzer {
       scored.push({ note: note, score: score });
     }
     
-    // SillyTavern inserts entries with a larger order closer to the end of the
-    // context, so the most important note gets the smallest order and comes first.
-    const maxScore = Math.max(0, ...scored.map(s => s.score));
-    const computed = scored.map(s => ({ note: s.note, order: 1 + Math.floor(maxScore - s.score) }));
+    // SillyTavern gives entries with a larger order the token budget first and
+    // inserts them closer to the end of the context, so importance maps straight to order.
+    const computed = scored.map(s => ({ note: s.note, order: Math.max(1, Math.floor(s.score)) }));
     
     // Break ties by path so every computed order is unique and repeatable
     computed.sort((a, b) =>

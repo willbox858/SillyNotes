@@ -16,7 +16,7 @@ However, in addition to the .md to .json conversion, the system is capable of ca
 - Total Degree: The total number of incoming and outgoing links a document has.
 - File Depth: How deep within the file or folder hierarchy a document is, with deeper files scoring higher values. Meant to increase the score of more specific documents
 
-The weighted sum is the entry's importance. The most important entry gets the smallest Order, so SillyTavern inserts it first in the context and the least important entries land nearest the end.
+The weighted sum is the entry's importance. The most important entry gets the largest Order. SillyTavern gives entries with a larger Order the token budget first and inserts them closer to the end of the context, where they have more effect on the output.
 
 ### How do I use it?
 1. Copy `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/lorebook-converter/` in your vault and enable the plugin. See the [installation guide](docs/installation-guide.md).
